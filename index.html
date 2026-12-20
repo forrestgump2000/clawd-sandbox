@@ -16,7 +16,7 @@
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="/thumbnail.png">
-  <link rel="stylesheet" href="/css/style.css?v=7">
+  <link rel="stylesheet" href="/css/style.css?v=8">
 </head>
 <body class="panel-open">
   <header id="topbar">
@@ -61,6 +61,7 @@
       <nav class="tabs">
         <button class="tab active" data-tab="items">Items</button>
         <button class="tab" data-tab="powers">Powers</button>
+        <button class="tab" data-tab="furniture">Furniture</button>
         <button class="tab" data-tab="colors">Colors</button>
       </nav>
 
@@ -75,6 +76,19 @@
         <div id="cats"></div>
         <div id="items"></div>
         <button id="more-items" class="wide">Show more</button>
+      </section>
+
+      <section class="pane" id="pane-furniture">
+        <div class="row">
+          <input id="furn-search" type="search" placeholder="Search furniture: sofa, neon, haunted…" autocomplete="off">
+        </div>
+        <div class="row"><button id="furn-random" class="wide">Random piece</button><button id="furn-furnish" class="wide">Furnish the room</button></div>
+        <div class="row"><button id="furn-clear" class="wide">Remove all furniture</button></div>
+        <p class="hint">Click a piece to drop it in. Drag it to move it (ceiling pieces: drag up/down to change the cord), click it to flip it or switch it on/off. Clawds sit, nap, cook, play, bounce and hide in furniture on their own.</p>
+        <div class="row small"><span><b id="furn-count">0</b> pieces · <span id="furn-shown"></span></span></div>
+        <div id="furn-cats" class="cats"></div>
+        <div id="furn-grid"></div>
+        <button id="more-furn" class="wide">Show more</button>
       </section>
 
       <section class="pane" id="pane-powers">
@@ -92,9 +106,10 @@
   </main>
   <div id="toasts"></div>
 
-  <script src="/js/zzfx.js?v=7"></script>
-  <script src="/js/audio.js?v=7"></script>
-  <script src="/js/items.js?v=7"></script>
-  <script src="/js/game.js?v=7"></script>
+  <script src="/js/zzfx.js?v=8"></script>
+  <script src="/js/audio.js?v=8"></script>
+  <script src="/js/items.js?v=8"></script>
+  <script src="/js/furniture.js?v=8"></script>
+  <script src="/js/game.js?v=8"></script>
 </body>
 </html>

@@ -33,7 +33,7 @@
   // ---------- state ----------
   const S = {
     clawds: [], parts: [], fx: [], marks: [], splats: [], plants: [], holes: [], portals: [], projs: [], cracks: [], wallCracks: [],
-    floor: [], traps: [], games: [], weather: null, nextFid: 1, socials: [], tag: null, conga: null,
+    floor: [], traps: [], games: [], weather: null, nextFid: 1, furn: [], nextFurn: 1, socials: [], tag: null, conga: null,
     selected: new Set(), mode: 'move', time: 0, shake: 0, flash: 0, flashColor: '#fff', glitchT: 0, nextId: 1,
     stats: { spawned: 0, rogue: 0, virus: 0, escaped: 0, exploded: 0, robber: 0, fallen: 0, couples: 0, babies: 0 }, escapees: [],
   };
@@ -1062,7 +1062,7 @@
   const ROLE = c => (c.item && c.item.base.sport) || '';
   function findGames() {
     if (S.games.length >= 25) return;
-    const free = S.clawds.filter(c => !c.dead && c.dying <= 0 && !c.game && !c.soc && !c.conga && !c.on && !carrying(c) && c.gameCd <= S.time && c.state !== 'held' && c.kind !== 'robber' && c.kind !== 'virus' && c.sleepT <= 0);
+    const free = S.clawds.filter(c => !c.dead && c.dying <= 0 && !c.game && !c.soc && !c.conga && !c.on && c.state !== 'furn' && !carrying(c) && c.gameCd <= S.time && c.state !== 'held' && c.kind !== 'robber' && c.kind !== 'virus' && c.sleepT <= 0);
     const by = {};
     for (const c of free) { const r = ROLE(c); if (r) (by[r] = by[r] || []).push(c); }
     const pairUp = (A, B, type, maxD = 0.9) => {
@@ -2139,6 +2139,654 @@
     return c;
   }
 
+  // =====================================================================
+  // Furniture
+  // =====================================================================
+  const FURN = window.FURN;
+  const FP = 3.75;                // world units per furniture pixel (half a Clawd pixel)
+  const MAX_FURN = 120;
+  const uPerFp = z => FP * depthScale(z) / pxPerU(z);
+  const fScale = f => f.scale || 1;
+  const fHalfU = f => f.base.W / 2 * uPerFp(f.z) * fScale(f);
+  const fSpotU = (f, dx) => f.u + dx * f.dir * uPerFp(f.z) * fScale(f);
+  const wallPx = () => FP * depthScale(0) * 0.85;
+  const isFloorFurn = f => f.base.kind === 'floor';
+  const tickEvery = (s, k, dt, a, b) => { s[k] = (s[k] == null ? rnd(a, b) : s[k]) - dt; if (s[k] <= 0) { s[k] = rnd(a, b); return true; } return false; };
+  const furnName = f => f.item.name;
+
+  function freeFloorSpot(b) {
+    let best = null, bs = -1;
+    for (let i = 0; i < 24; i++) {
+      const u = rnd(0.1, 0.9), z = rnd(0.06, 0.9);
+      let md = 9;
+      for (const o of S.furn) if (o.base.kind === b.kind || (b.kind === 'floor' && o.base.kind === 'floor')) md = Math.min(md, Math.hypot((o.u - u) * 1.2, o.z - z));
+      if (md > bs) { bs = md; best = { u, z }; }
+    }
+    return best;
+  }
+  function freeWallSpot() {
+    let best = null, bs = -1;
+    for (let i = 0; i < 24; i++) {
+      const u = rnd(0.08, 0.92), yf = rnd(0.22, 0.6);
+      let md = 9;
+      for (const o of S.furn) if (o.base.kind === 'wall') md = Math.min(md, Math.hypot(o.u - u, (o.yf - yf) * 0.6));
+      if (md > bs) { bs = md; best = { u, yf }; }
+    }
+    return best;
+  }
+
+  function placeFurn(item, at = {}) {
+    if (S.furn.length >= MAX_FURN) { toast(`The room is full of furniture (${MAX_FURN} max). Remove some first.`); return null; }
+    const b = item.base;
+    const f = {
+      id: S.nextFurn++, item, base: b, u: 0.5, z: 0.5, yf: 0.4, h: 0, vh: 0, vu: 0, dir: chance(0.5) ? 1 : -1, occ: [],
+      on: b.use === 'lamp' || !!b.light || !!b.lava || !!b.neonText || !!b.blades, busy: 0, shake: 0, squash: 0, rot: 0, rotV: 0, drive: 0,
+      t: rnd(100), scale: 1, hits: 0, hp: Math.floor(rnd(7, 13)), hauntT: rnd(4, 9), paint: [], marks: [], cord: 12,
+    };
+    if (b.kind === 'wall') { const p = at.u != null ? at : freeWallSpot(); f.u = p.u; f.yf = p.yf != null ? p.yf : 0.4; f.dir = 1; SFX.play('tink'); }
+    else {
+      const p = at.u != null ? at : freeFloorSpot(b); f.u = p.u; f.z = p.z;
+      if (b.kind === 'ceil') { f.cord = rnd(4, 22); f.dir = 1; SFX.play('drop'); }
+      else if (b.kind === 'rug') { f.dir = 1; SFX.play('swish'); }
+      else if (!at.noDrop) { f.h = rnd(380, 520); f.vh = -80; SFX.play('whoosh', 0.1); }
+    }
+    S.furn.push(f);
+    if (b.kind !== 'floor' || at.noDrop) { const q = furnScreen(f); poof(q.x, q.y - b.H * q.px / 2, 0.7); }
+    return f;
+  }
+  function removeFurn(f, silent) {
+    for (const c of S.clawds) if (c.furn && c.furn.f === f) leaveFurn(c);
+    const i = S.furn.indexOf(f); if (i >= 0) S.furn.splice(i, 1);
+    if (!silent) { const q = furnScreen(f); poof(q.x, q.y - f.base.H * q.px / 2, 0.9); SFX.play('remove'); }
+  }
+
+  // ---------- where things are on screen ----------
+  function furnScreen(f) {
+    const b = f.base;
+    if (b.kind === 'wall') { const px = wallPx(); return { x: lerp(R.backL, R.backR, f.u), y: lerp(R.backT, R.backB, f.yf) + b.H * px / 2, px }; }
+    const ds = depthScale(f.z), px = FP * ds * fScale(f), x = roomX(f.u, f.z);
+    if (b.kind === 'ceil') { const top = ceilY(footY(f.z)); return { x, y: top + f.cord * px + b.H * px, px, top }; }
+    return { x, y: footY(f.z) - f.h * ds, px };
+  }
+  function rugQuad(f) {
+    const b = f.base, ds = depthScale(f.z);
+    const hu = fHalfU(f), dz = b.H * FP * ds / (footY(1) - footY(0)) / 2;
+    return { u0: f.u - hu, u1: f.u + hu, z0: clamp(f.z - dz, 0, 1), z1: clamp(f.z + dz, 0, 1) };
+  }
+  const furnTop = f => f.h + ((f.base.top || (f.base.spots && f.base.spots[0][1]) || 0) * FP * fScale(f));
+
+  // ---------- physics, haunting, ambience ----------
+  function updateFurn(dt) {
+    const half = S.time % 0.5 < dt;
+    for (const f of S.furn.slice()) {
+      const b = f.base;
+      f.t += dt;
+      f.busy = Math.max(0, f.busy - dt);
+      f.shake *= Math.pow(0.03, dt);
+      f.squash *= Math.pow(0.002, dt);
+      if (f.drive > 0) f.drive -= dt;
+      else if (f.rot || f.rotV) { f.rotV += (-f.rot * 28 - f.rotV * 2.5) * dt; f.rot += f.rotV * dt; if (Math.abs(f.rot) < 0.001 && Math.abs(f.rotV) < 0.01) { f.rot = 0; f.rotV = 0; } }
+      if (b.kind === 'floor' && !f.held) {
+        if (f.h > 0 || f.vh > 0) {
+          f.vh -= G * dt; f.h += f.vh * dt; f.u = clamp(f.u + f.vu * dt, 0.03, 0.97);
+          if (f.h <= 0) landFurn(f);
+        } else if (Math.abs(f.vu) > 0.002) { f.u = clamp(f.u + f.vu * dt, 0.03, 0.97); f.vu *= Math.pow(0.02, dt); if (f.u <= 0.03 || f.u >= 0.97) f.vu = 0; }
+      }
+      const st = f.item.style.fx;
+      if (st === 'haunted' && !f.held) {
+        f.hauntT -= dt;
+        if (f.hauntT <= 0) {
+          f.hauntT = rnd(5, 12);
+          if (b.kind === 'floor' && f.h <= 0) { f.vh = rnd(160, 300); f.vu = rnd(-0.12, 0.12); }
+          else { f.rotV += rnd(-4, 4); if (b.kind === 'ceil') f.cord = clamp(f.cord + rnd(-6, 6), 2, 40); }
+          const q = furnScreen(f); text(q.x, q.y - b.H * q.px - 6, pick(['ooOOoo', 'boo', '*creak*', 'wooo']), '#7d7da8', 12, 1.2);
+          SFX.play('ghost', 0.5, 0.5);
+          for (const c of S.clawds) if (c.furn && c.furn.f === f) { endFurn(c); say(c, pick(['AAAH!', 'it moved!!', 'NOPE', 'haunted!!']), 1.4); c.boostT = 2; }
+          const o = S.clawds.find(c => c.kind === 'normal' && !c.speech && Math.hypot(c.u - f.u, c.z - f.z) < 0.3);
+          if (o) say(o, pick(['did that just move?', 'nope nope nope', 'I saw that', 'who did that??']), 1.6);
+        }
+      }
+      if (st === 'sparkle' && chance(dt * 0.9)) { const q = furnScreen(f); addP({ kind: 'star', x: q.x + rnd(-0.5, 0.5) * b.W * q.px, y: q.y - rnd(0, 1) * Math.max(4, b.H) * q.px, vy: -10, size: rnd(2, 4), color: '#FFF3B0', life: 0.6 }); }
+      // ambience particles
+      if (b.water && chance(dt * 12)) { const q = furnScreen(f); addP({ x: q.x + rnd(-1, 1) * q.px, y: q.y - 31 * q.px, vx: rnd(-50, 50) * q.px / 4, vy: rnd(-120, -60), g: 400, size: rnd(2, 3.5) * q.px / 3, color: pick(['#56CCF2', '#BFE6FF', '#ffffff']), life: 0.7 }); }
+      if (b.smoke && f.busy > 0 && chance(dt * 6)) { const q = furnScreen(f); addP({ x: q.x + rnd(-8, 8) * q.px, y: q.y - b.H * q.px, vx: rnd(-10, 10), vy: rnd(-50, -30), size: rnd(4, 8) * q.px / 3, color: pick(['#d9d9d9', '#bdbdbd']), life: 1.2 }); }
+      if (b.bubbles && f.occ.some(c => c && c.furn && c.furn.f === f) && chance(dt * 6)) { const q = furnScreen(f); addP({ kind: 'ring', x: q.x + rnd(-0.45, 0.45) * b.W * q.px, y: q.y - (b.H - 4) * q.px, vy: -30, size: rnd(2, 5) * q.px / 3, color: '#ffffff', life: 0.9 }); }
+      if (b.fire && chance(dt * 3)) { const q = furnScreen(f); addP({ x: q.x + rnd(-4, 4) * q.px, y: q.y - (b.H - b.fire[1]) * q.px, vx: rnd(-15, 15), vy: rnd(-70, -40), size: rnd(1.5, 3) * q.px / 3, color: pick(['#F2C94C', '#F2994A']), life: 0.6 }); }
+      if (half) furnAmbience(f);
+    }
+  }
+  function furnAmbience(f) {
+    const b = f.base;
+    const party = b.use === 'disco' || ((b.use === 'jukebox' || b.use === 'dj') && f.busy > 0);
+    if (party) for (const c of S.clawds) if (c.kind === 'normal' && Math.hypot(c.u - f.u, c.z - f.z) < 0.28 && (c.state === 'idle' || c.state === 'walk')) c.dance = Math.max(c.dance, 1.2);
+    if (b.pattern === 'dance') { const q = rugQuad(f); for (const c of S.clawds) if (c.h < 1 && c.u > q.u0 && c.u < q.u1 && c.z > q.z0 && c.z < q.z1 && c.kind !== 'virus') c.dance = Math.max(c.dance, 1); }
+    if (b.use === 'fan' && f.on && chance(0.05)) { const c = S.clawds.find(o => o.kind === 'normal' && !o.speech && Math.abs(o.u - f.u) < 0.08 && Math.abs(o.z - f.z) < 0.08); if (c) say(c, pick(['nice breeze', 'ahh, wind', 'my antennae... wait, I have none']), 1.4); }
+  }
+  function landFurn(f) {
+    const b = f.base, v = -f.vh;
+    f.h = 0; f.vh = v > 700 ? v * 0.18 : 0; f.vu *= 0.5;
+    if (v < 120) return;
+    const q = furnScreen(f), big = b.W * b.H;
+    f.squash = Math.min(1, v / 900);
+    burst(q.x, q.y, 8 + Math.min(10, big / 200), ['#d6d6d6', '#e6e6e6'], 140, 5 * q.px / 3, 200, 0.5);
+    SFX.play(big > 900 || v > 800 ? 'thud' : 'land', 0.05, Math.min(1, 0.5 + v / 1500));
+    S.shake = Math.max(S.shake, Math.min(9, (big / 300) * (v / 1400)));
+    if (v > 400) {
+      const hu = fHalfU(f) * 0.9, top = furnTop(f) || b.H * FP * 0.6;
+      for (const c of S.clawds) {
+        if (c.dead || c.dying > 0 || c.state === 'held' || c.state === 'furn' || c.h > top) continue;
+        if (Math.abs(c.u - f.u) < hu && Math.abs(c.z - f.z) < 0.04) { knock(c, c.u < f.u ? -1 : 1, 500, rnd(8, 18) + big / 120, 'a falling ' + furnName(f)); say(c, pick(['OW', 'my head!', 'who dropped a ' + b.name.toLowerCase() + '??', 'ouch!!']), 1.4); }
+      }
+    }
+  }
+
+  // ---------- drawing ----------
+  function drawFurnFloor(g) {
+    for (const f of S.furn) {
+      const b = f.base;
+      if (b.kind === 'rug') { drawRug(g, f); continue; }
+      if (b.kind === 'floor') {
+        const x = roomX(f.u, f.z), y = footY(f.z), px = FP * depthScale(f.z) * fScale(f), k = Math.max(0.2, 1 - f.h / 400);
+        g.globalAlpha = 0.08 * k; g.fillStyle = '#000';
+        g.beginPath(); g.ellipse(x, y, b.W * px * 0.55 * k, 3 * px * k, 0, 0, PI * 2); g.fill();
+        g.globalAlpha = 1;
+      }
+      if (b.use === 'disco') {
+        const x = roomX(f.u, f.z), y = footY(f.z), r = 90 * depthScale(f.z);
+        for (let i = 0; i < 9; i++) {
+          const a = S.time * 0.9 + i * 0.7, rr = r * (0.3 + (i % 3) * 0.3);
+          g.globalAlpha = 0.25; g.fillStyle = ['#FF6FB5', '#56CCF2', '#F2C94C', '#B6F03C'][i % 4];
+          g.fillRect(x + Math.cos(a) * rr - 4, y + Math.sin(a) * rr * 0.35 - 2, 8, 4);
+        }
+        g.globalAlpha = 1;
+      }
+    }
+  }
+  function drawRug(g, f) {
+    const b = f.base, pal = FURN.palette(f.item.style), q = rugQuad(f);
+    const nx = b.pattern === 'hopscotch' ? 4 : 14, ny = b.pattern === 'hopscotch' ? 12 : b.pattern === 'yoga' ? 14 : 9;
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    for (let j = 0; j < ny; j++) {
+      const za = lerp(q.z0, q.z1, j / ny), zb = lerp(q.z0, q.z1, (j + 1) / ny), ya = footY(za), yb = footY(zb);
+      for (let i = 0; i < nx; i++) {
+        const s = FURN.rugCell(b.pattern, i, j, nx, ny, S.time);
+        if (!s) continue;
+        const ua = lerp(q.u0, q.u1, i / nx), ub = lerp(q.u0, q.u1, (i + 1) / nx);
+        const x1 = roomX(ua, za), x2 = roomX(ub, za), x3 = roomX(ub, zb), x4 = roomX(ua, zb);
+        g.fillStyle = pal[s];
+        g.beginPath(); g.moveTo(x1, ya); g.lineTo(x2 + 0.5, ya); g.lineTo(x3 + 0.5, yb + 0.5); g.lineTo(x4, yb + 0.5); g.closePath(); g.fill();
+        minX = Math.min(minX, x1, x4); maxX = Math.max(maxX, x2, x3); minY = Math.min(minY, ya); maxY = Math.max(maxY, yb);
+      }
+    }
+    if (b.pattern === 'mat') { g.fillStyle = pal.d; g.font = `bold ${Math.max(7, (maxY - minY) * 0.35)}px monospace`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('HI', (minX + maxX) / 2, (minY + maxY) / 2); }
+    if (b.pattern === 'hopscotch') { g.fillStyle = '#ffffff'; g.font = `bold ${Math.max(7, (maxY - minY) / 10)}px monospace`; g.textAlign = 'center'; g.textBaseline = 'middle'; for (let k = 0; k < 4; k++) { const z = lerp(q.z1, q.z0, (k * 3 + 1.5) / 12); g.fillText(String(k + 1), roomX(f.u, z), footY(z)); } }
+    f.bx = minX; f.by = minY; f.bw = maxX - minX; f.bh = maxY - minY;
+  }
+  function drawFurn(g, f, front) {
+    const b = f.base, sp = FURN.sprite(f.item), q = furnScreen(f), px = q.px;
+    const img = front ? sp.front : sp.back;
+    if (!img) return;
+    const w = b.W * px, h = b.H * px;
+    if (!front) { f.bx = q.x - w / 2; f.by = q.y - h; f.bw = w; f.bh = h; }
+    if (!front && b.kind === 'ceil') {
+      g.strokeStyle = '#5F6368'; g.lineWidth = Math.max(1, px * 0.5);
+      g.beginPath(); g.moveTo(q.x, q.top); g.lineTo(q.x + Math.sin(f.rot) * f.cord * px, q.y - h); g.stroke();
+    }
+    g.save();
+    const sx = f.shake > 0.03 ? Math.sin(S.time * 55) * f.shake * px * 1.6 : 0;
+    g.translate(q.x + sx, q.y);
+    if (f.squash > 0.02) g.scale(1 + f.squash * 0.12, 1 - f.squash * 0.12);
+    if (f.rot) {
+      const top = b.kind === 'ceil' || b.use === 'punchbag' || b.kind === 'wall';
+      if (top) { g.translate(0, -h); g.rotate(f.rot); g.translate(0, h); }
+      else { const pv = b.use === 'seesaw' ? -7 * px : 0; g.translate(0, pv); g.rotate(f.rot); g.translate(0, -pv); }
+    }
+    if (f.dir < 0) g.scale(-1, 1);
+    g.imageSmoothingEnabled = false;
+    if (!front && f.item.style.fx === 'neon') { g.shadowColor = f.item.style.c; g.shadowBlur = 12; }
+    g.drawImage(img, -w / 2, -h, w, h);
+    g.shadowBlur = 0;
+    if (!front) { g.scale(px, px); g.translate(-b.W / 2, -b.H); drawFurnFx(g, f); }
+    g.restore();
+  }
+  // animated bits, drawn in furniture-pixel coordinates (0,0 = top-left of the piece)
+  function drawFurnFx(g, f) {
+    const b = f.base, t = S.time, on = f.on || f.busy > 0, pal = FURN.palette(f.item.style);
+    const R2 = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+    if (b.screen && on) {
+      const [x, y, w, h] = b.screen;
+      if (b.staticTv && f.busy <= 0) { for (let i = 0; i < 40; i++) R2(x + Math.random() * (w - 1), y + Math.random() * (h - 1), 1, 1, pick(['#ffffff', '#9AA0A6', '#3a3a3a'])); }
+      else if (b.use === 'arcade') {
+        R2(x, y, w, h, '#0b0b1a');
+        for (let i = 0; i < 4; i++) R2(x + 2 + ((i * 4 + Math.floor(t * 3)) % Math.max(1, w - 4)), y + 2 + (i % 2) * 3, 2, 2, ['#B6F03C', '#FF6FB5', '#56CCF2', '#F2C94C'][i]);
+        R2(x + w / 2 + Math.sin(t * 3) * (w / 2 - 2) - 1, y + h - 3, 3, 2, '#EF6A4C');
+        if (Math.floor(t * 6) % 3 === 0) R2(x + w / 2 + Math.sin(t * 3) * (w / 2 - 2), y + h - 4 - (t * 20) % (h - 4), 1, 2, '#ffffff');
+      } else if (b.use === 'computer') {
+        R2(x, y, w, h, '#14213D');
+        for (let i = 0; i < Math.floor(h / 2); i++) { const ln = ((i * 7 + Math.floor(t * 4)) % 9) + 2; R2(x + 1 + (i % 3), y + 1 + i * 2, Math.min(w - 3, ln), 1, ['#B6F03C', '#56CCF2', '#FF9BD2', '#F2C94C'][(i + Math.floor(t * 4)) % 4]); }
+      } else if (b.use === 'microwave') {
+        R2(x, y, w, h, '#F2C94C'); R2(x + w / 2 + Math.cos(t * 4) * 3 - 1.5, y + h / 2 - 1, 3, 2, '#EF6A4C');
+      } else if (b.use === 'karaoke') {
+        R2(x, y, w, h, '#1D2B53'); for (let i = 0; i < 2; i++) { R2(x + 1, y + 2 + i * 3, w - 2, 1, '#9AA0A6'); R2(x + 1, y + 2 + i * 3, (w - 2) * ((t * 0.4 + i * 0.5) % 1), 1, '#FF6FB5'); }
+      } else {
+        // a tiny TV show starring a tiny Clawd
+        const hue = (Math.floor(t / 4) * 67 + f.id * 40) % 360;
+        R2(x, y, w, h, `hsl(${hue},60%,70%)`);
+        R2(x, y + h * 0.7, w, h * 0.3, `hsl(${(hue + 120) % 360},45%,45%)`);
+        const cx = x + w / 2 + Math.sin(t * 1.3) * (w / 2 - 4), cy = y + h * 0.7 - 4 - Math.abs(Math.sin(t * 5)) * 2;
+        R2(cx - 2, cy, 4, 3, '#EF6A4C'); R2(cx - 3, cy + 1, 1, 1, '#EF6A4C'); R2(cx + 2, cy + 1, 1, 1, '#EF6A4C'); R2(cx - 1, cy + 3, 1, 1, '#EF6A4C'); R2(cx + 1, cy + 3, 1, 1, '#EF6A4C');
+        R2(cx - 1, cy + 0.6, 0.6, 0.6, '#1a1a1a'); R2(cx + 0.9, cy + 0.6, 0.6, 0.6, '#1a1a1a');
+      }
+    }
+    if (b.flame && f.busy > 0) for (const [fx, fy] of b.flame) { const fh = 2 + Math.abs(Math.sin(t * 13 + fx)) * 2; R2(fx - 2, fy - fh, 4, fh, '#F2994A'); R2(fx - 1, fy - fh + 1, 2, fh - 1, '#F2C94C'); }
+    if (b.fire) {
+      const [x, y, w, h] = b.fire;
+      for (let i = 0; i < w; i += 2) {
+        const fh = h * (0.35 + 0.6 * Math.abs(Math.sin(t * 7 + i * 1.3) * Math.cos(t * 3 + i)));
+        R2(x + i, y + h - fh, 2, fh, '#E84A5F'); R2(x + i, y + h - fh * 0.75, 2, fh * 0.75, '#F2994A'); R2(x + i + 0.5, y + h - fh * 0.4, 1, fh * 0.4, '#F2C94C');
+      }
+    }
+    if (b.glow) { const c = `hsl(${(t * 90 + f.id * 30) % 360},90%,${on ? 62 : 45}%)`; g.globalAlpha = on ? 0.9 : 0.45; R2(0, 0, 1, b.H, c); R2(b.W - 1, 0, 1, b.H, c); g.globalAlpha = 1; }
+    if (b.lava) {
+      const [x, y, w, h] = b.lava;
+      if (f.on) for (let i = 0; i < 3; i++) { const by = y + 2 + (h - 6) * (0.5 + 0.5 * Math.sin(t * (0.5 + i * 0.2) + i * 2)); R2(x + 1 + (i % 2) * 2, by, 4 - (i % 2), 3 + (i % 2), i % 2 ? '#F2994A' : '#E84A5F'); }
+      else R2(x, y, w, h, '#b07090');
+    }
+    if (b.light && f.on) {
+      const [lx, ly] = b.light;
+      const gr = g.createRadialGradient(lx, ly, 0, lx, ly, 34);
+      gr.addColorStop(0, 'rgba(255,240,160,0.45)'); gr.addColorStop(1, 'rgba(255,240,160,0)');
+      g.fillStyle = gr; g.fillRect(lx - 34, ly - 34, 68, 68);
+    }
+    if (b.tank) {
+      const [x, y, w, h] = b.tank;
+      for (let i = 0; i < 3; i++) {
+        const s = Math.sin(t * (0.5 + i * 0.13) + i * 2), fx = x + 2 + (w - 7) * (0.5 + 0.5 * s), fy = y + 3 + i * 4, d = Math.cos(t * (0.5 + i * 0.13) + i * 2) > 0 ? 1 : -1;
+        R2(fx, fy, 4, 2, ['#EF6A4C', '#F2C94C', '#FF6FB5'][i]); R2(d > 0 ? fx - 1 : fx + 4, fy, 1, 2, ['#EF6A4C', '#F2C94C', '#FF6FB5'][i]);
+      }
+      R2(x + 6, y + h - 2 - (t * 6) % (h - 2), 1, 1, '#ffffff'); R2(x + 30 % w, y + h - 2 - ((t * 5 + 7) % (h - 2)), 1, 1, '#ffffff');
+    }
+    if (b.face) {
+      const [cx, cy, r] = b.face, d = new Date();
+      const mA = (d.getMinutes() + d.getSeconds() / 60) / 60 * PI * 2, hA = ((d.getHours() % 12) + d.getMinutes() / 60) / 12 * PI * 2;
+      g.strokeStyle = '#2B2B2B'; g.lineWidth = 0.8; g.beginPath();
+      g.moveTo(cx, cy); g.lineTo(cx + Math.sin(mA) * r * 0.85, cy - Math.cos(mA) * r * 0.85);
+      g.moveTo(cx, cy); g.lineTo(cx + Math.sin(hA) * r * 0.5, cy - Math.cos(hA) * r * 0.5); g.stroke();
+      if (b.use === 'cuckoo' && f.busy > 0) { R2(cx - 2, cy - 9, 4, 3, '#F2C94C'); R2(cx + 2, cy - 8, 1.5, 1, '#F2994A'); }
+    }
+    if (b.pendulum) { const [px0, py0, len] = b.pendulum, a = Math.sin(t * 3.2) * 0.35; g.strokeStyle = '#F2C94C'; g.lineWidth = 0.7; g.beginPath(); g.moveTo(px0, py0); g.lineTo(px0 + Math.sin(a) * len, py0 + Math.cos(a) * len); g.stroke(); R2(px0 + Math.sin(a) * len - 1.5, py0 + Math.cos(a) * len - 1.5, 3, 3, '#F2C94C'); }
+    if (b.spin && f.busy > 0) { const [x, y, w, h] = b.spin; for (let i = 0; i < 3; i++) { const a = t * 9 + i * 2.1; R2(x + w / 2 + Math.cos(a) * w * 0.3 - 1.5, y + h / 2 + Math.sin(a) * h * 0.3 - 1.5, 3, 3, ['#E84A5F', '#4A7BF7', '#F2C94C'][i]); } }
+    if (b.sky) {
+      const [x, y, w, h] = b.sky, hr = new Date().getHours(), night = hr < 6 || hr >= 20;
+      g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+      if (night) { R2(x, y, w, h, '#1D2B53'); for (let i = 0; i < 9; i++) R2(x + (i * 37 % w), y + (i * 23 % h), 0.8, 0.8, Math.sin(t * 2 + i) > 0 ? '#ffffff' : '#9AA0A6'); R2(x + w - 8, y + 3, 4, 4, '#FFE8B0'); }
+      else { R2(x, y, w, h, '#8FD3FF'); R2(x + 2, y + 2, 4, 4, '#F2C94C'); for (let i = 0; i < 3; i++) { const cx = x + ((t * (2 + i) + i * 14) % (w + 12)) - 6; R2(cx, y + 5 + i * 7, 8, 2, '#ffffff'); R2(cx + 2, y + 4 + i * 7, 4, 1, '#ffffff'); } }
+      g.restore();
+      R2(16, 2, 2, 26, pal.a); R2(2, 14, 30, 2, pal.a);
+    }
+    if (b.neonText) {
+      const flick = Math.sin(t * 13) > 0.97 && Math.random() < 0.5;
+      if (f.on && !flick) {
+        g.save(); if (f.dir < 0) { g.translate(b.W, 0); g.scale(-1, 1); }
+        g.shadowColor = f.item.style.c; g.shadowBlur = 8; g.fillStyle = f.item.style.c;
+        g.font = `bold ${b.neonText.length > 1 ? 8 : 13}px monospace`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(b.neonText, b.W / 2, b.H / 2 + 0.5); g.restore();
+      }
+    }
+    if (b.board) { g.lineWidth = 0.6; for (const m of f.marks) { g.strokeStyle = m[4]; g.beginPath(); g.moveTo(m[0], m[1]); g.lineTo(m[2], m[3]); g.stroke(); } }
+    if (b.canvas) for (const p of f.paint) R2(p[0], p[1], p[3], p[3], p[2]);
+    if (b.blades) {
+      const [cx, cy] = b.blades, a = f.on ? t * 9 : 0.4;
+      for (let i = 0; i < 2; i++) { const l = Math.cos(a + i * PI / 2) * 18; R2(Math.min(cx, cx + l), cy - 0.5 + i * 0.6, Math.abs(l), 1.4, pal.b); R2(Math.min(cx, cx - l), cy - 0.5 + i * 0.6, Math.abs(l), 1.4, pal.b); }
+    }
+    if (b.beam) {
+      const k = f.busy > 0 ? 0.55 : 0.12 + 0.08 * Math.sin(t * 4);
+      g.globalAlpha = k; R2(5, -40, b.W - 10, 41, '#56CCF2'); g.globalAlpha = Math.min(1, k * 1.5); R2(7, -40, b.W - 14, 41, '#BFE6FF'); g.globalAlpha = 1;
+    }
+    if (b.lights) { for (let i = 0; i < 14; i++) { const x = 6 + (i * 37 % 28), y = 8 + (i * 13 % 38); if (Math.sin(t * 3 + i * 1.7) > 0) R2(x, y, 1.4, 1.4, ['#ffffff', '#F2C94C', '#FF6FB5', '#56CCF2'][i % 4]); } }
+    if (b.use === 'disco') { for (let i = 0; i < 6; i++) { const x = 1 + ((i * 5 + Math.floor(t * 8)) % 12), y = 3 + (i * 3 % 8); R2(x, y, 1.2, 1.2, i % 2 ? '#ffffff' : '#BFE6FF'); } }
+    if (b.use === 'globe' && f.busy > 0) { g.save(); g.beginPath(); g.rect(2, 0, 12, 12); g.clip(); const o = (t * 14) % 12; R2(2 + o, 2, 4, 3, '#2EBD6B'); R2(2 + o - 12, 2, 4, 3, '#2EBD6B'); R2(6 + o, 6, 3, 4, '#2EBD6B'); R2(6 + o - 12, 6, 3, 4, '#2EBD6B'); g.restore(); }
+  }
+
+  // ---------- how Clawds use furniture ----------
+  // mode: seat (on a spot), stand (beside it), front (in front of it), inside (hidden in it), bounce, slide,
+  //       wall (under a wall piece), under (below a ceiling piece), rug (on a rug), perch (landed on top)
+  const sideOf = s => (s.spot % 2 ? 1 : -1);
+  const giveCat = (c, f, how, odds = 0.65) => { if (f.base.give && chance(odds)) { furnGift(c, f.base.give, how); return true; } return false; };
+  function furnGift(c, cat, how) {
+    const pool = cat === 'any' ? I.list : I.list.filter(it => it.base.cat === cat);
+    if (!pool.length) return null;
+    const it = pick(pool);
+    if (c.item) dropItem(it, clamp(c.u + c.dir * 0.04, 0.01, 0.99), c.z, 30, 200); else giveItem(c, it);
+    say(c, `${how || 'found a'} ${it.name}!`, 2);
+    return it;
+  }
+  function notes(c, n = 1) { const p = proj(c); for (let i = 0; i < n; i++) addP({ kind: 'txt', text: pick(['♪', '♫']), x: p.x + rnd(-4, 4) * p.P, y: p.y - 9 * p.P, vx: rnd(-25, 25), vy: -50, size: rnd(12, 16), color: pick(['#9B51E0', '#4A7BF7', '#E84A5F']), life: 1.1, wave: true }); }
+  const fpos = f => { const q = furnScreen(f); return q; };
+  const FU = {
+    sit: { mode: 'seat', dur: [5, 14], snd: 'squeak', lines: ['comfy', 'ahh', 'nice chair', 'this is my spot', 'my feet hurt', '*sits*'] },
+    spin: { mode: 'seat', dur: [4, 10], lines: ['wheee', 'spinny chair!', 'again!'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.25, 0.5)) { c.dir *= -1; if (chance(0.3)) sfx('whirr', c, 0.4, 0.5); } } },
+    rock: { mode: 'seat', dur: [6, 14], lines: ['back and forth', 'so relaxing', 'rock rock rock'], tick(c, f, s) { f.rot = Math.sin(s.t * 2.6) * 0.09; f.drive = 0.1; c.rot = f.rot; } },
+    squish: { mode: 'seat', dur: [5, 12], snd: 'squeak', lines: ['squishy!', 'I am sinking', 'never getting up'], start(c, f) { c.squash = 1; f.squash = 1; } },
+    royal: { mode: 'seat', dur: [6, 14], snd: 'tada', lines: ['I am the king now', 'bow before me', 'royal Clawd', 'fetch me a snack'], start(c) { for (const o of onlookers(c, 0.3, 2)) say(o, pick(['your majesty', 'ugh, fine', '*bows*']), 1.6); } },
+    toilet: { mode: 'seat', dur: [3, 6], lines: ['occupied!', 'do not look', 'privacy please', 'busy!'], end(c, f) { sfx('vacuum', c); const q = fpos(f); burst(q.x, q.y - 14 * q.px, 8, ['#56CCF2', '#BFE6FF'], 120, 3, 300, 0.5); say(c, 'ahh, much better', 1.4); } },
+    massage: { mode: 'seat', dur: [6, 12], snd: 'hum', lines: ['ohhh yes', 'mmmmmm', 'vi-bra-ting', 'my back thanks you'], tick(c, f, s) { c.bob = Math.sin(s.t * 60) * 0.25; f.shake = 0.15; } },
+    swing: { mode: 'seat', dur: [6, 12], lines: ['higher!', 'wheee', 'I can fly'], tick(c, f, s, dt) { const a = Math.sin(s.t * 2.4) * 0.6; s.ox = Math.sin(a) * 26 * f.dir; s.oh = (1 - Math.cos(a)) * 26 * FP; c.rot = a * 0.5; if (tickEvery(s, 'w', dt, 1.3, 1.3)) sfx('whoosh', c, 0.5, 0.4); } },
+    seesaw: { mode: 'seat', dur: [6, 12], lines: ['up!', 'down!', 'you are heavy', 'wheee'], tick(c, f, s) { const both = f.occ.filter(o => o && o.furn && o.furn.f === f).length > 1; const r = both ? Math.sin(S.time * 2.2) * 0.22 : 0.2 * (f.occ[0] && f.occ[0].furn && f.occ[0].furn.f === f ? -1 : 1); f.rot = r; f.drive = 0.1; const dx = f.base.spots[s.spot][0] * f.dir; s.oh = Math.sin(r) * dx * FP; } },
+    lie: { mode: 'seat', lie: true, dur: [8, 20], snd: 'snore', lines: ['zzz', '5 more minutes', '*snore*'], tick(c, f, s, dt) { c.nap = true; if (tickEvery(s, 'zz', dt, 0.8, 1.4)) { const p = proj(c); addP({ kind: 'txt', text: 'z', x: p.x + 3 * p.P, y: p.y - 7 * p.P, vx: 20, vy: -30, size: rnd(12, 18), color: '#9B51E0', life: 1.4, wave: true }); } if (f.base.sway) { f.rot = Math.sin(s.t * 1.4) * 0.05; f.drive = 0.1; } if (f.base.wobble) c.bob = Math.sin(s.t * 3) * 0.4; if (tickEvery(s, 'z', dt, 3, 6)) sfx('snore', c, 1, 0.5); }, end(c) { say(c, pick(['what a nap', '*yawn*', 'refreshed!', 'was I asleep?']), 1.5); } },
+    coffin: { mode: 'seat', lie: true, dur: [6, 14], lines: ['bleh', 'I vant to nap', 'do not disturb'], tick(c, f, s, dt) { c.nap = true; if (tickEvery(s, 'zz', dt, 0.8, 1.4)) { const p = proj(c); addP({ kind: 'txt', text: 'z', x: p.x + 3 * p.P, y: p.y - 7 * p.P, vx: 20, vy: -30, size: rnd(12, 18), color: '#9B51E0', life: 1.4, wave: true }); } }, end(c) { say(c, 'BLEH! good morning', 1.5); sfx('ghost', c); } },
+    soak: { mode: 'seat', dur: [6, 15], snd: 'splash', lines: ['ahhh', 'bubbles!', 'so warm', 'where is my rubber duck?'], tick(c, f, s, dt) { if (f.base.balls && tickEvery(s, 'b', dt, 0.2, 0.5)) { const p = proj(c); addP({ x: p.x, y: p.y - 4 * p.P, vx: rnd(-120, 120), vy: rnd(-260, -120), g: 600, size: 5 * p.s, color: pick(['#E84A5F', '#F2C94C', '#4A7BF7', '#2EBD6B', '#FF9BD2']), life: 0.8 }); if (chance(0.2)) sfx('ball', c, 0.3, 0.4); } if (!f.base.balls && tickEvery(s, 's', dt, 3, 6)) sfx('splash', c, 0.5, 0.4); } },
+    shower: { mode: 'seat', dur: [5, 10], snd: 'rain', lines: ['♪ la la la ♪', 'shampoo time', 'cold! COLD!', 'singing in the shower'], tick(c, f, s, dt) { const q = fpos(f); if (chance(dt * 25)) addP({ x: q.x + (14 + rnd(-4, 4)) * q.px * f.dir - 13 * q.px * f.dir + rnd(-2, 2), y: q.y - 44 * q.px, vy: rnd(150, 260), size: 2, color: '#56CCF2', life: 0.5 }); if (tickEvery(s, 'n', dt, 1, 2)) notes(c); } },
+    wash: { mode: 'stand', dur: [3, 6], snd: 'splash', lines: ['washing my claws', 'squeaky clean', 'germs, begone'], tick(c, f, s, dt) { if (chance(dt * 10)) { const q = fpos(f); addP({ x: q.x, y: q.y - 18 * q.px, vx: rnd(-30, 30), vy: rnd(-60, 0), g: 400, size: 2.5, color: '#56CCF2', life: 0.5 }); } } },
+    table: { mode: 'stand', dur: [3, 8], lines: ['nice table', '*leans*', 'is it dinner time?', 'I could dance on this'] },
+    study: { mode: 'stand', dur: [4, 8], snd: 'scribble', lines: ['homework...', 'studying hard', '2 + 2 = fish', 'writing my novel'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.8, 1.6)) sfx('scribble', c, 0.5, 0.5); } },
+    computer: { mode: 'stand', dur: [5, 10], snd: 'typing', lines: ['npm install', 'one more tab', 'reading the docs', 'is it compiling?', 'it works on my machine'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.7, 1.4)) sfx('typing', c, 0.4, 0.5); } },
+    cook: { mode: 'stand', dur: [4, 7], snd: 'fire', lines: ['cooking!', 'smells good', 'chef Clawd at your service'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 1.2, 2)) sfx('fire', c, 0.5, 0.5); }, end(c, f) { if (giveCat(c, f, 'cooked a', 0.8)) sfx('tada', c); } },
+    microwave: { mode: 'stand', dur: [3, 5], snd: 'hum', lines: ['beep beep beep', 'leftovers!', 'is it hot yet?'], end(c, f) { sfx('tink', c); text(fpos(f).x, fpos(f).y - 14 * fpos(f).px, 'DING!', '#1a1a1a', 13, 1); giveCat(c, f, 'heated up a', 0.8); } },
+    coffee: { mode: 'stand', dur: [2.5, 4], snd: 'gulp', lines: ['coffee...', 'need... caffeine'], end(c) { c.boostT = 14; say(c, pick(['COFFEE!!!', 'I CAN SEE SOUNDS', 'zoom zoom']), 1.6); sfx('charge', c); } },
+    drink: { mode: 'stand', dur: [2, 4], snd: 'gulp', lines: ['refreshing', 'glug glug', 'hydration!'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.8, 1.4)) sfx('blub', c, 0.4, 0.5); } },
+    washer: { mode: 'stand', dur: [4, 8], snd: 'rumble', lines: ['laundry day', 'spin cycle!', 'where did my sock go'], tick(c, f) { f.shake = 0.35; } },
+    lemonade: { mode: 'stand', dur: [3, 6], lines: ['lemonade! 5 cents!', 'fresh lemonade', 'very sour, very good'], end(c, f) { sfx('coin', c); giveCat(c, f, 'bought a', 0.6); } },
+    pool: { mode: 'stand', dur: [4, 9], lines: ['corner pocket', 'nice shot', 'eight ball, side pocket'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 1, 2.5)) sfx('tock', c, 0.2, 0.7); } },
+    pingpong: { mode: 'stand', dur: [5, 10], lines: ['ping', 'pong', 'my serve!'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.45, 0.6)) { sfx('tock', c, 0.15, 0.7); const q = fpos(f); addP({ x: q.x - sideOf(s) * 20 * q.px * 0.5, y: q.y - 18 * q.px, vx: sideOf(s) * 160, vy: -120, g: 500, size: 3, color: '#ffffff', life: 0.45 }); } } },
+    foosball: { mode: 'stand', dur: [4, 9], lines: ['GOAL!', 'no spinning!', 'defense!'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.3, 0.7)) { sfx('tock', c, 0.1, 0.6); f.shake = 0.1; } } },
+    airhockey: { mode: 'stand', dur: [4, 9], lines: ['GOAL!', 'too fast!', 'clack clack'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.4, 0.8)) sfx('tock', c, 0.1, 0.6); } },
+    cards: { mode: 'stand', dur: [5, 10], snd: 'page', lines: ['royal flush!', 'go fish', 'I fold', 'is that an ace up your claw?'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 1.5, 3)) sfx('page', c, 0.4, 0.6); } },
+    build: { mode: 'stand', dur: [4, 8], snd: 'tink', lines: ['building stuff', 'measure twice...', 'needs more glue'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.4, 0.9)) sfx('tink', c, 0.2, 0.6); }, end(c, f) { giveCat(c, f, 'built a', 0.5); } },
+    drawer: { mode: 'stand', dur: [2, 4], snd: 'unlock', lines: ['what is in here?', '*rummage*', 'ooh'], end(c, f) { if (giveCat(c, f, 'found a')) { if (f.base.give === 'Treasure') sfx('coins', c); } else say(c, pick(['nothing good in here', 'just socks', 'empty!']), 1.4); } },
+    browse: { mode: 'stand', dur: [3, 6], snd: 'page', lines: ['so many books', 'have you read this one?', 'hmm, interesting'], end(c, f) { giveCat(c, f, 'borrowed a', 0.5); } },
+    fridge: { mode: 'stand', dur: [2, 4], snd: 'unlock', lines: ['snack time', 'what is in the fridge', '*cold air*'], end(c, f) { giveCat(c, f, 'grabbed a', 0.85); } },
+    vending: { mode: 'stand', dur: [2, 3.5], snd: 'coin', lines: ['which one...', 'B4 please'], end(c, f) { sfx('drop', c); if (!giveCat(c, f, 'got a', 0.75)) { say(c, 'it is STUCK', 1.5); f.shake = 0.6; } } },
+    watch: { mode: 'front', dur: [6, 14], lines: ['lol', 'what is this show', 'no spoilers', 'one more episode', 'that Clawd on TV looks like me'], tick(c, f, s, dt) { f.on = true; if (tickEvery(s, 'k', dt, 3, 7) && chance(0.4)) sfx('giggle', c, 0.6, 0.5); } },
+    arcade: { mode: 'stand', dur: [5, 10], snd: 'coin', lines: ['one more game', 'boss level!', 'press start'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.4, 1)) sfx('beepboop', c, 0.2, 0.5); }, end(c) { if (chance(0.35)) { say(c, 'NEW HIGH SCORE!', 1.6); sfx('tada', c); } else { say(c, 'game over...', 1.4); sfx('ko', c, 0.5, 0.4); } } },
+    jukebox: { mode: 'stand', dur: [6, 12], snd: 'coin', lines: ['play my song', 'this one slaps', 'everybody dance'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.35, 0.6)) { sfx(pick(['note', 'keys', 'pluck']), c, 0.2, 0.6); if (chance(0.5)) notes(c); } c.dance = 1; } },
+    piano: { mode: 'stand', dur: [5, 12], lines: ['♪', 'a little Mozart', 'chopsticks!'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.22, 0.4)) { sfx('keys', c, 0.15, 0.7); if (chance(0.4)) notes(c); } } },
+    drums: { mode: 'stand', dur: [5, 10], lines: ['ba dum tss', 'DRUM SOLO', 'rock on!'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.18, 0.3)) { sfx('drum', c, 0.1, 0.8); f.shake = 0.08; } } },
+    dj: { mode: 'stand', dur: [6, 12], lines: ['DROP THE BEAT', 'hands up!', 'this is my jam'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.45, 0.45)) { sfx(chance(0.5) ? 'bass' : 'drum', c, 0.2, 0.7); notes(c); } c.dance = 1; } },
+    karaoke: { mode: 'stand', dur: [5, 10], lines: ['♪ I am a Clawd ♪', '♪ la la laaa ♪', 'mic check', 'this one is for my fans'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.3, 0.5)) { sfx('sing', c, 0.2, 0.7); notes(c); } } },
+    run: { mode: 'seat', legs: true, dur: [5, 10], lines: ['cardio!', 'huff huff', 'must... keep... going'], tick(c, f, s, dt) { c.bob = -Math.abs(Math.sin(s.t * 14)) * 0.5; if (tickEvery(s, 'k', dt, 0.6, 1)) { const p = proj(c); addP({ x: p.x + 4 * p.P * c.dir, y: p.y - 7 * p.P, vx: rnd(-20, 20), vy: -40, g: 300, size: 3, color: '#56CCF2', life: 0.5 }); } } },
+    bike: { mode: 'seat', legs: true, dur: [5, 10], lines: ['pedal pedal', 'feel the burn', 'tour de Clawd'], tick(c, f, s) { c.bob = Math.sin(s.t * 12) * 0.3; } },
+    lift: { mode: 'seat', dur: [4, 8], lines: ['GAINS', 'one more rep', 'do you even lift?'], tick(c, f, s, dt) { c.bob = -Math.abs(Math.sin(s.t * 2.5)) * 1.5; if (tickEvery(s, 'k', dt, 1.25, 1.25)) sfx('clank', c, 0.5, 0.6); } },
+    punchbag: { mode: 'stand', dur: [4, 8], lines: ['POW', 'take that!', 'float like a Clawd'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.45, 0.8)) { sfx('punch', c, 0.1, 0.8); f.rotV += -sideOf(s) * f.dir * 3.5; const q = fpos(f); text(q.x, q.y - 30 * q.px, pick(['POW', 'BAM', 'WHAP']), '#E84A5F', 12, 0.6); } } },
+    bounce: { mode: 'bounce', dur: [5, 12], lines: ['wheee', 'higher!', 'BOING', 'I can touch the ceiling'] },
+    slide: { mode: 'slide', dur: [99, 99] },
+    dig: { mode: 'seat', dur: [4, 8], snd: 'dig', lines: ['digging to the center of the earth', 'sand castle time', 'I found... sand'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.5, 1)) { sfx('dig', c, 0.3, 0.6); const p = proj(c); burst(p.x, p.fy, 4, ['#FFE8B0', '#E3C08D'], 100, 3, 400, 0.4); } }, end(c) { if (chance(0.2)) { furnGift(c, 'Treasure', 'dug up a'); sfx('coins', c); } } },
+    paint: { mode: 'stand', dur: [4, 9], snd: 'splat', lines: ['a masterpiece', 'happy little trees', 'it is abstract', 'modern art'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.25, 0.5)) { const [x, y, w, h] = f.base.canvas; f.paint.push([x + rnd(w - 2), y + rnd(h - 2), pick(['#E84A5F', '#4A7BF7', '#F2C94C', '#2EBD6B', '#9B51E0', '#EF6A4C']), rnd(1, 3)]); if (f.paint.length > 140) f.paint.shift(); if (chance(0.3)) sfx('splat', c, 0.3, 0.4); } } },
+    telescope: { mode: 'stand', dur: [4, 8], lines: ['I see a star!', 'is that a UFO?', 'the moon!', 'hello, space'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 1.5, 3)) { const q = fpos(f); addP({ kind: 'star', x: q.x + rnd(-20, 20), y: q.y - 40 * q.px - rnd(20), size: 3, color: '#F2C94C', life: 0.8 }); sfx('sparkle', c, 0.5, 0.5); } } },
+    globe: { mode: 'stand', dur: [3, 6], snd: 'whirr', lines: ['I want to go there', 'spin it!', 'where are we?'] },
+    aquarium: { mode: 'stand', dur: [4, 9], snd: 'blub', lines: ['hi fishies', 'blub blub', 'they are so calm'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 2, 4)) sfx('blub', c, 0.5, 0.5); } },
+    warm: { mode: 'stand', dur: [5, 12], snd: 'fire', lines: ['cozy', 'toasty', 'warming my claws', 'marshmallow time'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 3, 5)) sfx('fire', c, 0.5, 0.4); } },
+    clock: { mode: 'stand', dur: [3, 6], snd: 'tick', lines: ['tick tock', 'is it nap time?', 'time flies'] },
+    cuckoo: { mode: 'wall', dur: [3, 6], lines: ['tick tock', 'wait for it...'], tick(c, f, s) { if (s.t > 1.5 && !s.done) { s.done = 1; f.busy = 1.5; sfx('tweet', c); sfx('tweet', c, 0.3); const q = fpos(f); text(q.x, q.y - f.base.H * q.px - 4, 'CUCKOO!', '#1a1a1a', 12, 1); } } },
+    statue: { mode: 'stand', dur: [3, 6], lines: ['is that... me?', 'very lifelike', 'I have a better side', 'nice carrot nose'] },
+    armor: { mode: 'stand', dur: [3, 6], lines: ['hello? anyone in there?', 'shiny', '*knock knock*'], end(c, f) { if (chance(0.25)) { const q = fpos(f); text(q.x, q.y - 48 * q.px, 'BOO!', '#1a1a1a', 14, 1); sfx('ghost', c); say(c, 'AAAAH', 1.2); launchUp(c, 500); } } },
+    mirror: { mode: 'stand', dur: [3, 6], snd: 'sparkle', lines: ['looking good', 'who is that handsome Clawd?', 'hey, you', 'nice claws'] },
+    fountain: { mode: 'stand', dur: [3, 6], lines: ['make a wish', 'so pretty', 'splash!'], end(c) { sfx('coin', c); if (chance(0.1)) furnGift(c, 'Treasure', 'fished out a'); } },
+    xmas: { mode: 'stand', dur: [3, 6], snd: 'bell', lines: ['presents!', 'so festive', 'is it Christmas yet?', 'the star is my favorite'], end(c, f) { if (chance(0.5)) { furnGift(c, 'any', 'unwrapped a'); sfx('tada', c); } } },
+    teleport: { mode: 'seat', dur: [1, 1.5], snd: 'charge', lines: ['beam me up', 'here goes nothing'], exit(c, f) {
+      const pads = S.furn.filter(o => o !== f && o.base.use === 'teleport');
+      const p0 = proj(c); ring(p0.x, p0.y - 4 * p0.P, 50 * p0.s, '#56CCF2', 0.5);
+      if (pads.length) { const d = pick(pads); c.u = d.u; c.z = clamp(d.z + 0.02, 0, 1); d.busy = 1; } else { c.u = rnd(0.1, 0.9); c.z = rnd(0.1, 0.9); }
+      c.h = 0; c.state = 'idle'; c.st = 1; sfx('tele', c); const p1 = proj(c); ring(p1.x, p1.y - 4 * p1.P, 50 * p1.s, '#56CCF2', 0.5); say(c, pick(['ZAP', 'whoa', 'where am I?']), 1.2);
+    } },
+    rocket: { mode: 'inside', dur: [2.5, 3.5], snd: 'drop', lines: ['3... 2... 1...', 'T-minus 3'], tick(c, f, s) { if (s.t > 1) { f.shake = 0.5; const q = fpos(f); if (chance(0.5)) addP({ x: q.x + rnd(-6, 6) * q.px, y: q.y, vx: rnd(-40, 40), vy: rnd(20, 80), size: 6 * q.px / 3, color: pick(['#F2994A', '#F2C94C', '#d9d9d9']), life: 0.5 }); } }, exit(c, f) {
+      c.hiddenIn = null; c.u = f.u; c.z = clamp(f.z + 0.002, 0, 1); c.h = f.h + 50 * FP; c.state = 'air'; c.vh = 700; c.rocketT = 1.2; c.vu = rnd(-0.05, 0.05);
+      sfx('jet', c); S.shake = Math.max(S.shake, 5); say(c, pick(['TO SPACE!', 'LIFTOFF!', 'blast off!']), 1.4);
+    } },
+    clone: { mode: 'seat', dur: [3.5, 3.5], snd: 'charge', lines: ['what does this button do?', 'scanning...'], tick(c, f, s) { f.busy = 0.3; if (s.t > 2.5 && !s.done) {
+      s.done = 1; const q = fpos(f); ring(q.x, q.y - 25 * q.px, 60 * q.px / 3, '#56CCF2', 0.5); sfx('magic', c);
+      if (chance(0.5) && S.clawds.length < MAX_CLAWDS - 1) { const [d] = spawn(1, { noRoll: true, at: { u: clamp(f.u + 0.06, 0.02, 0.98), z: clamp(f.z + 0.03, 0, 1) } }); if (d) { d.color = c.color; d.powers = new Set(c.powers); say(d, 'hello, me', 1.8); } say(c, 'there are two of me!', 1.8); }
+      else say(c, 'cloning failed. still just me.', 1.6);
+    } } },
+    charge: { mode: 'stand', dur: [3, 5], snd: 'charge', lines: ['charging...', '43%... 87%... 100%!', 'bzzt'], end(c) { c.boostT = 8; say(c, 'fully charged!', 1.2); } },
+    timemachine: { mode: 'inside', dur: [2.5, 3.5], snd: 'charge', tick(c, f) { f.shake = 0.4; f.busy = 0.3; }, exit(c, f) {
+      c.hiddenIn = null; c.state = 'idle'; c.st = 1; c.z = clamp(f.z + 0.03, 0, 1); c.h = 0;
+      const q = fpos(f); ring(q.x, q.y - 22 * q.px, 70 * q.px / 3, '#9B51E0', 0.6); sfx('tele', c);
+      if (chance(0.5)) { c.sizeTarget = 0.55; c.sizeFxT = 25; say(c, 'I went back in time... I am tiny!', 2); }
+      else { c.sizeTarget = 1.3; c.sizeFxT = 25; say(c, 'I have seen the future. it has more Clawds.', 2.2); }
+    } },
+    photo: { mode: 'inside', dur: [2.5, 3.5], snd: 'drop', tick(c, f, s) { if (s.t > 1.5 && !s.done) { s.done = 1; const q = fpos(f); ring(q.x, q.y - 30 * q.px, 50 * q.px / 3, '#ffffff', 0.3, 8); sfx('shutter', c); f.shake = 0.2; } }, end(c) { say(c, pick(['cheese!', 'did I blink?', 'photo for my mom']), 1.4); } },
+    hide: { mode: 'inside', dur: [3, 9], snd: 'drop', lines: ['you cannot see me', 'shhh', '*giggles*', 'I am not here'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 1.5, 3)) f.shake = 0.3; }, end(c, f) {
+      say(c, pick(['BOO!', 'peekaboo!', 'surprise!', 'ta-da!']), 1.4); sfx('giggle', c);
+      for (const o of onlookers(c, 0.2, 3)) { say(o, pick(['AAH!', 'where did you come from?', 'eek!']), 1.2); if (o.h < 1 && o.state !== 'furn') launchUp(o, 420); }
+      if (f.base.give) giveCat(c, f, 'found a', 0.4);
+    } },
+    lamp: { mode: 'stand', dur: [1, 1.6], lines: null, start(c, f) { f.on = !f.on; sfx('shutter', c); say(c, f.on ? pick(['let there be light', 'click', 'much better']) : pick(['lights out', 'too bright', 'mood lighting']), 1.3); } },
+    water: { mode: 'stand', dur: [2.5, 4], snd: 'splash', lines: ['grow, little buddy', 'drink up', 'you are doing great'], tick(c, f, s, dt) { if (chance(dt * 14)) { const q = fpos(f); addP({ x: q.x + rnd(-3, 3) * q.px, y: q.y - f.base.H * q.px - 4, vy: rnd(40, 90), g: 300, size: 2.5, color: '#56CCF2', life: 0.5 }); } }, end(c, f) { if (f.scale < 1.6) { f.scale = Math.min(1.6, f.scale + 0.07); const q = fpos(f); for (let i = 0; i < 4; i++) addP({ kind: 'star', x: q.x + rnd(-10, 10), y: q.y - rnd(f.base.H * q.px), size: 3, color: '#B6F03C', life: 0.7 }); if (f.scale >= 1.6) say(c, 'it is HUGE now', 1.4); } } },
+    flytrap: { mode: 'stand', dur: [2, 3], lines: ['hello, plant', 'nice teeth', 'boop'], end(c, f, s) { if (chance(0.6)) { sfx('chomp', c); f.rotV += 6; knock(c, sideOf(s), 300, 5, 'a Venus Flytrap'); say(c, 'IT BIT ME', 1.4); } } },
+    admire: { mode: 'wall', dur: [3, 6], lines: ['art', 'hmm, yes, very nice', 'I could paint that', 'so moving', 'what does it mean?'] },
+    window: { mode: 'wall', dur: [4, 8], lines: ['nice day out', 'is that... the outside?', 'I want to go out there', 'look, a bird'] },
+    neon: { mode: 'wall', dur: [3, 5], lines: ['so bright', 'that is my name!', 'very cool sign'] },
+    darts: { mode: 'wall', dur: [4, 8], lines: ['bullseye!', 'almost!', 'one more throw'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 1, 1.6)) { const q = fpos(f), p = proj(c); addP({ x: p.x, y: p.y - 6 * p.P, vx: (q.x - p.x) / 0.35, vy: (q.y - f.base.H * q.px / 2 - (p.y - 6 * p.P)) / 0.35, size: 2, color: '#E84A5F', life: 0.35 }); setTimeout(() => sfx('tock', c, 0.1, 0.6), 330); if (chance(0.2)) setTimeout(() => say(c, 'BULLSEYE!', 1), 360); } } },
+    hoop: { mode: 'wall', dur: [4, 9], lines: ['SWISH', 'buzzer beater!', 'airball...', 'nothing but net'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 1.2, 2)) { const q = fpos(f), p = proj(c), T = 0.7, ty = q.y - 14 * q.px; addP({ x: p.x, y: p.y - 6 * p.P, vx: (q.x - p.x) / T, vy: (ty - (p.y - 6 * p.P)) / T - 0.5 * 700 * T, g: 700, size: 5 * p.s, color: '#F2994A', life: T }); setTimeout(() => sfx(chance(0.6) ? 'swish' : 'ball', c, 0.1, 0.7), T * 1000); } } },
+    singfish: { mode: 'wall', dur: [4, 8], lines: ['the fish is singing', 'make it stop', 'what a voice'], tick(c, f, s, dt) { f.busy = 0.3; if (tickEvery(s, 'k', dt, 0.3, 0.5)) { sfx('sing', c, 0.2, 0.5); f.rotV += rnd(-1, 1); } } },
+    whiteboard: { mode: 'wall', dur: [4, 8], snd: 'scribble', lines: ['the plan:', 'step 1: snacks', 'trust me, this works', 'and then... profit'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.15, 0.3)) { const [x, y, w, h] = f.base.board; const lx = x + 2 + rnd(w - 4), ly = y + 2 + rnd(h - 4); f.marks.push([lx, ly, clamp(lx + rnd(-6, 6), x + 1, x + w - 1), clamp(ly + rnd(-2, 2), y + 1, y + h - 1), pick(['#4A7BF7', '#E84A5F', '#2B2B2B', '#2EBD6B'])]); if (f.marks.length > 160) f.marks.shift(); if (chance(0.2)) sfx('scribble', c, 0.3, 0.4); } } },
+    disco: { mode: 'under', dur: [5, 10], lines: ['disco!', 'stayin\' alive... I mean, staying here', 'shiny!'], tick(c) { c.dance = 1; } },
+    fan: { mode: 'under', dur: [3, 6], lines: ['nice breeze', 'ahh, wind', 'so fresh'] },
+    mobile: { mode: 'under', dur: [3, 6], lines: ['so pretty', 'stars!', 'spin, spin'], tick(c, f) { f.rotV += 0.02; } },
+    pinata: { mode: 'under', dur: [8, 14], lines: ['candy!', 'hit it!', 'whack!'], tick(c, f, s, dt) {
+      s.jh = Math.max(0, (s.jh || 0) - dt * 2.5);
+      if (tickEvery(s, 'k', dt, 0.8, 1.6)) { s.jh = 1; s.whack = 0.22; }
+      if (s.whack > 0 && (s.whack -= dt) <= 0) { f.hits++; f.rotV += rnd(-4, 4); sfx('bonk', c, 0.1); const q = fpos(f); text(q.x, q.y - 10 * q.px, pick(['WHACK', 'BONK', 'SMACK']), '#E84A5F', 12, 0.6); if (f.hits >= f.hp) { pinataBurst(f); return; } }
+      c.h = Math.sin(s.jh * PI) * 70;
+    } },
+    yoga: { mode: 'rug', dur: [6, 12], lines: ['namaste', 'stretchy', 'downward Clawd', 'breathe in...'], tick(c, f, s) { c.rot = Math.sin(s.t * 1.2) * 0.45; c.squash = Math.max(0, Math.sin(s.t * 1.2)) * 0.5; } },
+    hopscotch: { mode: 'rug', dur: [5, 5], lines: ['hop!', 'one, two, three...', 'no stepping on lines'], tick(c, f, s) { const q = rugQuad(f), k = clamp(s.t / 5, 0, 1); c.z = lerp(q.z1, q.z0, k); c.u = f.u; c.h = Math.abs(Math.sin(k * PI * 6)) * 30; if (Math.abs(Math.sin(k * PI * 6)) < 0.08 && chance(0.3)) sfx('squeak', c, 0.25, 0.4); } },
+    dancefloor: { mode: 'rug', dur: [6, 12], snd: 'note', lines: ['dance floor!', 'look at my moves', 'boogie!'], tick(c, f, s, dt) { c.dance = 1; if (tickEvery(s, 'k', dt, 0.5, 0.5)) sfx('drum', c, 0.3, 0.4); } },
+    rug: { mode: 'rug', dur: [4, 10], lines: ['comfy rug', '*rolls around*', 'soft!', 'nap spot'], tick(c, f, s) { c.rot = Math.sin(s.t * 2) * 0.08; } },
+    perch: { mode: 'perch', dur: [2.5, 6], lines: ['how did I get up here?', 'nice view', 'I live here now', 'get me down?'] },
+  };
+  const spotsOf = (f, def) => {
+    switch (def.mode) {
+      case 'seat': return f.base.spots ? f.base.spots.length : 1;
+      case 'stand': case 'wall': return 2;
+      case 'front': return 3;
+      case 'inside': case 'slide': return 1;
+      case 'bounce': case 'under': return 3;
+      case 'rug': return f.base.pattern === 'dance' ? 6 : (f.base.pattern === 'yoga' || f.base.pattern === 'hopscotch') ? 1 : 3;
+    }
+    return 1;
+  };
+  function spotTaken(f, i, c) { const o = f.occ[i]; return !!(o && o !== c && !o.dead && o.furn && o.furn.f === f && o.state === 'furn'); }
+  function spotDx(f, def, spot) {
+    const b = f.base;
+    if (def.mode === 'seat') return b.spots ? b.spots[spot][0] : 0;
+    if (def.mode === 'bounce') return [-b.W / 4, 0, b.W / 4][spot] || 0;
+    if (def.mode === 'slide') return -b.W / 2 + 4;
+    return 0;
+  }
+  function approachPoint(f, def, spot) {
+    const b = f.base;
+    switch (def.mode) {
+      case 'stand': return { u: clamp(f.u + (spot % 2 ? 1 : -1) * (fHalfU(f) + 9 * uPerFp(f.z)), 0.02, 0.98), z: clamp(f.z + 0.002, 0, 1) };
+      case 'front': return { u: clamp(f.u + (spot - 1) * 16 * uPerFp(f.z), 0.02, 0.98), z: clamp(f.z + 0.07 + (spot % 2) * 0.02, 0, 1) };
+      case 'wall': { const x = lerp(R.backL, R.backR, f.u); return { u: clamp(uFromX(x, 0.03) + (spot ? 0.035 : -0.035), 0.02, 0.98), z: 0.03 }; }
+      case 'under': return { u: clamp(f.u + (spot - 1) * 0.04, 0.02, 0.98), z: clamp(f.z + 0.004, 0, 1) };
+      case 'rug': { const q = rugQuad(f); return { u: clamp(lerp(q.u0, q.u1, b.pattern === 'yoga' || b.pattern === 'hopscotch' ? 0.5 : (spot + 0.5) / spotsOf(f, def)), 0.02, 0.98), z: clamp(b.pattern === 'hopscotch' ? q.z1 : lerp(q.z0, q.z1, 0.3 + (spot % 2) * 0.4), 0, 1) }; }
+    }
+    return { u: clamp(fSpotU(f, spotDx(f, def, spot)), 0.02, 0.98), z: clamp(f.z + 0.025, 0, 1) };
+  }
+  function pickFurn(c) {
+    let best = null, bs = -1;
+    for (const f of S.furn) {
+      if (f.held || f.h > 1) continue;
+      const def = FU[f.base.use]; if (!def || def.mode === 'perch') continue;
+      if (def.mode === 'under' && f.cord > 40) continue;
+      const n = spotsOf(f, def), free = [];
+      for (let i = 0; i < n; i++) if (!spotTaken(f, i, c)) free.push(i);
+      if (!free.length) continue;
+      const a = approachPoint(f, def, free[0]);
+      const d = Math.hypot(a.u - c.u, a.z - c.z);
+      let sc = rnd(0.4, 1) / (0.12 + d);
+      if (c.baby && f.base.baby) sc *= 8;
+      if (c.love && f.base.love) sc *= 6;
+      if (f.item.style.fx === 'haunted') sc *= 0.4;
+      if (sc > bs) { bs = sc; best = { f, spot: pick(free) }; }
+    }
+    return best;
+  }
+  function furnSeek(c, dt) {
+    const { f, spot } = c.fseek, def = FU[f.base.use];
+    c.fseekT = (c.fseekT || 0) + dt;
+    if (!S.furn.includes(f) || f.held || f.h > 1 || spotTaken(f, spot, c) || c.fseekT > 14) { c.fseek = null; c.fseekT = 0; return false; }
+    const a = approachPoint(f, def, spot);
+    if (Math.hypot(a.u - c.u, a.z - c.z) < 0.025) { c.fseekT = 0; c.fseek = null; return startFurn(c, f, spot, def); }
+    c.state = 'walk'; c.target = a;
+    return false;
+  }
+  function startFurn(c, f, spot, def) {
+    def = def || FU[f.base.use];
+    if (spotTaken(f, spot, c)) return false;
+    f.occ[spot] = c;
+    const st = f.item.style.fx;
+    c.furn = { f, spot, def, t: 0, dur: rnd(def.dur[0], def.dur[1]) * (st === 'ice' && def.mode !== 'slide' ? 0.5 : 1), ox: 0, oh: 0 };
+    c.state = 'furn'; c.target = null; c.vh = 0; c.vu = 0; c.rot = 0; c.spin = 0; c.chuteDelay = -1; c.seek = null;
+    if (def.mode === 'bounce') { c.furn.hh = furnTop(f); c.furn.vh = 600; }
+    if (def.start) def.start(c, f, c.furn);
+    if (def.snd) sfx(def.snd, c, 0.25, 0.7);
+    if (st === 'ice') say(c, pick(['brrr', 'so cold!', 'my butt is frozen']), 1.4);
+    else if (st === 'cookie' && chance(0.4)) { say(c, pick(['it is made of cookie!', '*nibble*', 'tasty furniture']), 1.4); sfx('chomp', c); }
+    else if (st === 'haunted' && chance(0.5)) say(c, pick(['this feels... spooky', 'is it cold in here?', 'did someone whisper?']), 1.6);
+    else if (st === 'sparkle' && chance(0.4)) say(c, pick(['fancy!', 'so golden', 'I feel rich']), 1.4);
+    else if (def.lines && chance(0.55)) say(c, pick(def.lines), 1.6);
+    // lovers like to sit together
+    if (c.love && def.mode === 'seat' && !c.love.furn && c.love.state !== 'furn') {
+      const n = spotsOf(f, def); for (let i = 0; i < n; i++) if (i !== spot && !spotTaken(f, i, c.love)) { c.love.fseek = { f, spot: i }; c.love.fseekT = 0; break; }
+    }
+    return true;
+  }
+  function positionOnFurn(c, f, s, def) {
+    const m = def.mode;
+    if (m === 'seat') {
+      const sp = f.base.spots ? f.base.spots[s.spot] : [0, 0];
+      c.u = clamp(fSpotU(f, sp[0]) + (s.ox || 0) * uPerFp(f.z), 0.01, 0.99); c.z = clamp(f.z + 0.0008, 0, 1);
+      c.h = Math.max(0, f.h + (sp[1] - (def.lie ? (FURN.sprite(f.item).front ? 5.5 : 4) : 0)) * FP * fScale(f) - (def.lie ? 0 : 15 * sizeOf(c)) + (s.oh || 0));
+    } else if (m === 'stand' || m === 'front' || m === 'wall' || m === 'under') {
+      const a = approachPoint(f, def, s.spot);
+      c.u = lerp(c.u, a.u, 0.3); c.z = m === 'stand' ? clamp(f.z + 0.0008, 0, 1) : a.z;
+      if (m !== 'under') c.h = 0;
+      if (m === 'stand') c.dir = s.spot % 2 ? -1 : 1;
+      else if (m === 'wall' && s.t < 0.1) c.dir = c.u < uFromX(lerp(R.backL, R.backR, f.u), 0.03) ? 1 : -1;
+    } else if (m === 'inside') {
+      c.hiddenIn = f; c.u = f.u; c.z = clamp(f.z + 0.0008, 0, 1); c.h = f.h;
+    } else if (m === 'perch') {
+      c.u = clamp(f.u + s.du, 0.01, 0.99); c.z = clamp(f.z + 0.0008, 0, 1); c.h = furnTop(f);
+    }
+    c.vh = 0; c.vu = 0;
+  }
+  function updateFurnUse(c, dt) {
+    const s = c.furn;
+    if (!s || !S.furn.includes(s.f) || s.f.held) { leaveFurn(c); if (c.state === 'furn') { c.state = 'air'; c.vh = 0; } return; }
+    const f = s.f, def = s.def;
+    s.t += dt;
+    if (def.mode === 'bounce') {
+      s.vh -= G * dt; s.hh += s.vh * dt;
+      const top = furnTop(f);
+      if (s.hh <= top) { s.hh = top; s.vh = rnd(700, 1000) * Math.min(1.2, (f.base.bouncy || 2) / 2); c.squash = 0.7; f.squash = 0.6; sfx('squeak', c, 0.2, 0.4); if (chance(0.25)) c.spin = rnd(-12, 12); else c.spin = 0; c.rot = 0; }
+      c.rot += (c.spin || 0) * dt;
+      c.u = clamp(fSpotU(f, spotDx(f, def, s.spot)), 0.01, 0.99); c.z = clamp(f.z + 0.0008, 0, 1); c.h = s.hh;
+      if (s.t > s.dur && s.hh <= top + 5) { endFurn(c); return; }
+    } else if (def.mode === 'slide') {
+      const b = f.base, topH = f.h + (b.H - 3) * FP, x0 = -b.W / 2 + 4, x1 = b.W / 2 - 3;
+      c.z = clamp(f.z + 0.0008, 0, 1);
+      if (s.t < 1.4) { c.u = fSpotU(f, x0); c.h = topH * (s.t / 1.4); c.walkT += dt * 3; if (chance(dt * 4)) sfx('tick', c, 0.2, 0.4); }
+      else if (s.t < 1.8) { c.u = fSpotU(f, x0 + 6); c.h = topH; if (!s.said) { s.said = 1; say(c, pick(['wheee!', 'here I go!', 'geronimo!']), 1); sfx('whoosh', c); } }
+      else { const k = clamp((s.t - 1.8) / 0.7, 0, 1); c.u = fSpotU(f, lerp(x0 + 6, x1, k)); c.h = lerp(topH, f.h + 4 * FP, k * k); c.rot = 0.3 * f.dir; if (k >= 1) { endFurn(c); return; } }
+      c.dir = f.dir;
+    } else if (def.mode === 'rug') {
+      if (s.t < 0.05) { const a = approachPoint(f, def, s.spot); c.u = a.u; c.z = a.z; }
+      if (f.base.pattern !== 'hopscotch') c.h = 0;
+    } else positionOnFurn(c, f, s, def);
+    if (def.tick) def.tick(c, f, s, dt);
+    f.busy = Math.max(f.busy, 0.3);
+    if (s.t > s.dur && def.mode !== 'slide' && def.mode !== 'bounce') { endFurn(c); return; }
+    if (def.lines && chance(dt * 0.1) && !c.speech) say(c, pick(def.lines), 1.5);
+  }
+  function leaveFurn(c) {
+    const s = c.furn; if (!s) return;
+    if (s.f.occ[s.spot] === c) s.f.occ[s.spot] = null;
+    c.furn = null; c.hiddenIn = null; c.nap = false; c.furnCd = S.time + rnd(4, 10); c.bob = 0;
+  }
+  function endFurn(c) {
+    const s = c.furn; if (!s) return;
+    const f = s.f, def = s.def, m = def.mode;
+    if (def.end) def.end(c, f, s);
+    leaveFurn(c);
+    if (c.state !== 'furn') return;           // the end hook already sent it somewhere
+    if (def.exit) { def.exit(c, f, s); return; }
+    c.sleepT = 0; c.rot = 0; c.spin = 0;
+    if (m === 'seat' || m === 'bounce' || m === 'perch' || m === 'slide' || (m === 'under' && c.h > 1)) {
+      c.state = 'air'; c.vh = m === 'slide' ? 80 : m === 'bounce' ? 350 : 260;
+      c.vu = m === 'slide' ? f.dir * 0.3 : rnd(-0.05, 0.05);
+      if (m !== 'slide' && m !== 'under') c.z = clamp(f.z + 0.03, 0, 1);
+    } else if (m === 'inside') {
+      c.state = 'idle'; c.st = rnd(0.5, 1.5); c.z = clamp(f.z + 0.03, 0, 1); c.h = 0;
+      const p = proj(c); poof(p.x, p.y - 4 * p.P, 0.6);
+    } else { c.state = c.h > 1 ? 'air' : 'idle'; c.st = rnd(0.5, 2); if (c.state === 'idle') c.h = 0; }
+  }
+  // a thrown Clawd can land on top of furniture, or bounce off beds, sofas and trampolines
+  function furnCatch(c, prevH) {
+    for (const f of S.furn) {
+      const b = f.base;
+      if (b.kind !== 'floor' || f.held || (!b.top && !b.bouncy)) continue;
+      if (Math.abs(c.u - f.u) > fHalfU(f) * 0.85 || Math.abs(c.z - f.z) > 0.05) continue;
+      const top = furnTop(f);
+      if (prevH < top - 4 || c.h > top) continue;
+      if (b.bouncy && c.vh < -280) {
+        c.h = top; c.vh = Math.min(1700, Math.max(420, -c.vh * Math.min(0.92, 0.45 * b.bouncy))); c.squash = 0.8; f.squash = 0.8;
+        sfx('squeak', c, 0.1); const p = proj(c); text(p.x, p.fy - top * p.ds, 'BOING', '#9B51E0', 12, 0.6);
+        return true;
+      }
+      c.h = top; c.vh = 0; c.vu = 0; c.rot = 0; c.spin = 0; c.chuteDelay = -1;
+      c.state = 'furn'; c.furn = { f, spot: -1, def: FU.perch, t: 0, dur: rnd(2.5, 6), du: c.u - f.u };
+      sfx('land', c, 0.1); if (chance(0.6)) say(c, pick(FU.perch.lines), 1.5);
+      return true;
+    }
+    return false;
+  }
+  function pinataBurst(f) {
+    const q = furnScreen(f);
+    burst(q.x, q.y - 10 * q.px, 30, ['#E84A5F', '#F2C94C', '#4A7BF7', '#2EBD6B', '#FF9BD2', '#ffffff'], 260, 5, 400, 1.2);
+    const pool = I.list.filter(it => it.base.cat === 'Food' || it.base.cat === 'Toys');
+    for (let i = 0; i < 7; i++) dropItem(pick(pool), clamp(f.u + rnd(-0.08, 0.08), 0.02, 0.98), clamp(f.z + rnd(-0.05, 0.05), 0, 1), 200, rnd(100, 300));
+    SFX.play('tada'); SFX.play('clap', 0.05); S.shake = Math.max(S.shake, 4);
+    toast('🪅 The piñata burst! Candy everywhere!');
+    for (const c of S.clawds) if (c.furn && c.furn.f === f) { leaveFurn(c); c.state = 'air'; c.vh = 0; say(c, pick(['CANDY!!', 'YES!', 'mine mine mine']), 1.4); }
+    removeFurn(f, true);
+  }
+  function hitFurn(x, y) {
+    let best = null, bk = -1;
+    for (const f of S.furn) {
+      if (f.bx == null || x < f.bx || x > f.bx + f.bw || y < f.by || y > f.by + f.bh) continue;
+      const k = f.base.kind === 'rug' ? 0 : f.base.kind === 'wall' ? 1 : 2 + f.z;
+      if (k > bk) { bk = k; best = f; }
+    }
+    return best;
+  }
+  function clickFurn(f) {
+    const b = f.base;
+    if (b.use === 'pinata') { f.hits++; f.rotV += rnd(-5, 5); SFX.play('bonk'); if (f.hits >= f.hp) pinataBurst(f); return; }
+    if (b.light || b.lava || b.screen || b.neonText || b.blades || b.use === 'lamp' || b.glow) { f.on = !f.on; if (!f.on) f.busy = 0; SFX.play('shutter'); return; }
+    if (b.kind === 'wall' || b.kind === 'ceil') { f.rotV += 4; SFX.play('tink'); return; }
+    f.dir *= -1; SFX.play('click');
+    if (b.kind === 'floor' && f.h <= 0) f.vh = 140;
+  }
+  // build a cozy room in one style
+  function furnishRoom() {
+    const st = pick(FURN.STYLES);
+    const byUse = (re, cat) => FURN.bases.filter(b => (re ? re.test(b.name) : true) && (!cat || b.cat === cat));
+    const want = [
+      pick(byUse(/Sofa|Big Couch|Loveseat|Armchair/)), pick(byUse(null, 'Beds')), pick(byUse(/TV/)), pick(byUse(/Dining Table|Coffee Table|Picnic Table/)),
+      pick(byUse(null, 'Lights')), pick(byUse(null, 'Plants')), pick(byUse(null, 'Rugs')), pick(byUse(null, 'Wall')), pick(byUse(null, 'Wall')),
+      pick(byUse(null, 'Ceiling')), pick(byUse(null, 'Storage')), pick(byUse(null, 'Kitchen')),
+      pick(byUse(null, 'Games').concat(byUse(null, 'Play'), byUse(null, 'Music'), byUse(null, 'Fun'))),
+    ];
+    let n = 0;
+    for (const b of want) { const it = FURN.list.find(x => x.base === b && x.style === st); if (it && placeFurn(it)) n++; }
+    toast(`🛋️ Furnished the room in ${st.name} (${n} pieces).`);
+  }
+
+
   function plant(u, z, item) {
     if (!item) return;
     if (S.plants.length > 200) S.plants.shift();
@@ -2212,6 +2860,7 @@
 
     c.pose = c.item ? (ANIM[c.item.base.anim].pose(c, c.ist) || {}) : null;
     if (c.on && c.state !== 'stacked') c.on = null;
+    if (c.furn && c.state !== 'furn') leaveFurn(c);
     if (c.grumpyT > 0) c.grumpyT -= dt;
     if (c.love || c.baby) updateLove(c, dt);
     if (c.octo && c.octo.phase === 'retract') { c.octo.rt -= dt; if (c.octo.rt <= 0) c.octo = null; }
@@ -2223,7 +2872,7 @@
     }
 
     updatePowers(c, dt);
-    if (c.item && c.frozen <= 0 && !c.game && !c.soc && !c.conga && c.sleepT <= 0 && c.state !== 'stacked') updateItem(c, dt);
+    if (c.item && c.frozen <= 0 && !c.game && !c.soc && !c.conga && c.sleepT <= 0 && c.state !== 'stacked' && c.state !== 'furn') updateItem(c, dt);
     if (c.sleepT > 0) {
       c.sleepT -= dt; if (c.state === 'walk' || c.state === 'use') c.state = 'idle'; c.st = 1;
       if (chance(dt * 1.5)) { const p = proj(c); addP({ kind: 'txt', text: 'z', x: p.x, y: p.y - 4 * p.P, vx: 20, vy: -30, size: rnd(12, 18), color: '#9B51E0', life: 1.4, wave: true }); }
@@ -2248,6 +2897,8 @@
       c.vh = lerp(c.vh, -75, Math.min(1, dt * 4));
       c.vu = lerp(c.vu, sin(c.t * 1.3) * 0.04, dt);
       c.rot = sin(c.t * 2.2) * 0.12;
+    } else if (c.state === 'furn') {
+      updateFurnUse(c, dt);
     } else if (c.state === 'stacked') {
       updateStacked(c, dt);
     } else if (c.state === 'octo') {
@@ -2286,8 +2937,9 @@
       if (c.vh <= 0 && c.state !== 'jet' && c.h < prevH + 1) {
         const base = findPerch(c, prevH);
         if (base) stackOn(c, base);
+        else if (S.furn.length) furnCatch(c, prevH);
       }
-      if (c.state !== 'stacked' && c.h <= 0 && c.vh <= 0) land(c);
+      if (c.state !== 'stacked' && c.state !== 'furn' && c.h <= 0 && c.vh <= 0) land(c);
     }
     if (c.u < 0.01) { c.u = 0.01; c.vu = Math.abs(c.vu) * 0.5; }
     if (c.u > 0.99) { c.u = 0.99; c.vu = -Math.abs(c.vu) * 0.5; }
@@ -2429,6 +3081,7 @@
     if (S.conga && c.conga && congaBrain(c, dt)) return;
     if (S.tag && tagBrain(c, dt)) return;
     if (c.state === 'use') return;
+    if (c.fseek && furnSeek(c, dt)) return;
     if ((c.love || c.baby) && loveBrain(c, dt)) return;
     if (c.chase) {
       const r = c.chase;
@@ -2458,6 +3111,10 @@
     if (c.state === 'idle') {
       c.st -= dt;
       if (c.st <= 0) {
+        if (S.furn.length && c.kind === 'normal' && !c.fseek && (c.furnCd || 0) <= S.time && chance(0.5)) {
+          const pf = pickFurn(c);
+          if (pf) { c.fseek = pf; c.fseekT = 0; c.st = 1; return; }
+        }
         c.state = 'walk';
         c.target = { u: rnd(0.04, 0.96), z: rnd(0.02, 0.98) };
         if (c.powers.has('flight') && chance(0.5)) c.flyH = rnd(50, Math.min(300, hMax(c)));
@@ -2949,6 +3606,7 @@
   }
 
   function drawClawd(g, c) {
+    if (c.hiddenIn) { c.bx = null; return; }
     const p = proj(c), P = p.P;
     c.bx = p.x - 6.5 * P; c.by = p.y - 8.5 * P; c.bw = 13 * P; c.bh = 9 * P;
     let alpha = 1;
@@ -3036,7 +3694,7 @@
       g.fillRect(-1 * P, top - P, 2 * P, 3 * P);
     }
 
-    const legFrame = c.state === 'walk' && c.h < 1 ? Math.floor(c.walkT * 9) % 2 : (c.state === 'held' || c.state === 'carried') ? Math.floor(S.time * 12) % 2 : -1;
+    const legFrame = (c.state === 'furn' && c.furn && c.furn.def.legs) ? Math.floor(S.time * 14) % 2 : c.state === 'walk' && c.h < 1 ? Math.floor(c.walkT * 9) % 2 : (c.state === 'held' || c.state === 'carried') ? Math.floor(S.time * 12) % 2 : -1;
     const sp = c.spose;
     const armHand = sp && sp.hand != null ? sp.hand : item && !pose.hide && !pose.worn ? (pose.armUp || 0) : (c.state === 'chute' || c.state === 'held' || c.state === 'carried' ? 1 : c.carrying ? 2 : 0);
     const armOther = sp && sp.other != null ? sp.other : pose.both ? (pose.armUp || 0) : c.state === 'chute' || c.state === 'held' || c.state === 'carried' ? 1 : c.carrying ? 2 : (c.dance > 0 ? (Math.floor(c.t * 4) % 2) : 0);
@@ -3046,7 +3704,7 @@
 
     const bob = (c.bob || 0) + (pose.bob || 0) + (sp && sp.bob || 0);
     const col = bodyColor(c);
-    const spriteOpts = { color: col, legFrame, armUp: armOther, armUpHand: armHand, dir: c.dir, blink: c.blink > 0 || c.sleepT > 0 || !!pose.lie, mask: c.kind === 'rogue', robber: c.kind === 'robber', dead: c.dying > 0, angry: c.grumpyT > 0, blush: !!(c.love || c.baby), eyeColor, bob };
+    const spriteOpts = { color: col, legFrame, armUp: armOther, armUpHand: armHand, dir: c.dir, blink: c.blink > 0 || c.sleepT > 0 || !!pose.lie || !!c.nap, mask: c.kind === 'rogue', robber: c.kind === 'robber', dead: c.dying > 0, angry: c.grumpyT > 0, blush: !!(c.love || c.baby), eyeColor, bob };
 
     if (c.kind === 'virus') {
       const k = c.virus.age / c.virus.life;
@@ -3127,6 +3785,7 @@
   }
 
   function drawShadow(g, c) {
+    if (c.hiddenIn) return;
     const p = proj(c);
     const k = Math.max(0.15, 1 - c.h / 400);
     g.globalAlpha = 0.09 * k;
@@ -3320,6 +3979,7 @@
     updateProjs(dt);
     updateEscapees(dt);
     updateFloor(dt);
+    updateFurn(dt);
     updateGames(dt);
     updateSocials(dt);
     socScan -= dt; if (socScan <= 0) { socScan = 0.6; socialScan(); }
@@ -3344,6 +4004,7 @@
     g.globalAlpha = 1;
     drawCracks(g, S.wallCracks, 0.6);
     for (const f of S.fx) if (f.layer === 'wall') { g.save(); f.draw(g, f.life / f.max); g.restore(); }
+    for (const fu of S.furn) if (fu.base.kind === 'wall') drawFurn(g, fu, false);
     // floor stuff
     for (const h of S.holes) {
       const x = roomX(h.u, h.z), y = footY(h.z), s = h.s * 6;
@@ -3359,6 +4020,7 @@
     }
     g.lineCap = 'butt'; g.globalAlpha = 1;
     for (const f of S.fx) if (f.layer === 'floor') { g.save(); f.draw(g, f.life / f.max); g.restore(); }
+    drawFurnFloor(g);
     drawTraps(g);
     for (const c of S.clawds) drawShadow(g, c);
 
@@ -3368,11 +4030,17 @@
     for (const pt of S.portals) list.push({ z: pt.z - 0.001, pt });
     for (const pl of S.plants) list.push({ z: pl.z - 0.0005, pl });
     for (const f of S.floor) list.push({ z: f.z + 0.0005, f });
+    for (const fu of S.furn) {
+      const k = fu.base.kind;
+      if (k === 'floor') { list.push({ z: fu.z - 0.003, fu }); if (FURN.sprite(fu.item).front) list.push({ z: fu.z + 0.004, fu, front: true }); }
+      else if (k === 'ceil') list.push({ z: fu.z, fu });
+    }
     list.sort((a, b) => a.z - b.z);
     for (const e of list) {
       if (e.c) drawClawd(g, e.c);
       else if (e.pt) drawPortal(g, e.pt);
       else if (e.f) drawFloorItem(g, e.f);
+      else if (e.fu) drawFurn(g, e.fu, e.front);
       else drawPlant(g, e.pl);
     }
     drawProjs(g);
@@ -3422,7 +4090,14 @@
     const { x, y } = local(ev);
     const c = hit(x, y);
     const fi = c ? null : hitFloor(x, y);
-    if (S.mode === 'remove') { if (c) removeClawd(c); else if (fi) { S.floor.splice(S.floor.indexOf(fi), 1); poof(x, y, 0.6); SFX.play('remove'); } return; }
+    const fu = (c || fi) ? null : hitFurn(x, y);
+    if (S.mode === 'remove') { if (c) removeClawd(c); else if (fi) { S.floor.splice(S.floor.indexOf(fi), 1); poof(x, y, 0.6); SFX.play('remove'); } else if (fu) removeFurn(fu); return; }
+    if (fu && S.mode === 'move') {
+      cv.setPointerCapture(ev.pointerId);
+      const q = furnScreen(fu);
+      drag = { fu, sx: x, sy: y, lx: x, ly: y, vx: 0, vy: 0, moved: false, t: performance.now(), offX: q.x - x, offY: q.y - y };
+      return;
+    }
     if (fi && S.mode === 'move') {
       cv.setPointerCapture(ev.pointerId);
       fi.held = true; fi.forC = null;
@@ -3441,10 +4116,27 @@
   });
   cv.addEventListener('pointermove', ev => {
     const { x, y } = local(ev);
-    if (!drag) { cv.style.cursor = hit(x, y) ? (S.mode === 'remove' ? 'not-allowed' : 'grab') : (S.mode === 'spawn' ? 'copy' : 'default'); return; }
+    if (!drag) { cv.style.cursor = (hit(x, y) || hitFurn(x, y)) ? (S.mode === 'remove' ? 'not-allowed' : 'grab') : (S.mode === 'spawn' ? 'copy' : 'default'); return; }
     const now = performance.now(), dt = Math.max(1, now - drag.t) / 1000;
     drag.vx = lerp(drag.vx, (x - drag.lx) / dt, 0.4); drag.vy = lerp(drag.vy, (y - drag.ly) / dt, 0.4);
     drag.lx = x; drag.ly = y; drag.t = now;
+    if (drag.fu) {
+      const f = drag.fu, b = f.base;
+      if (!drag.moved && Math.hypot(x - drag.sx, y - drag.sy) > 5) {
+        drag.moved = true; f.held = true; cv.style.cursor = 'grabbing';
+        for (const o of S.clawds) if (o.furn && o.furn.f === f) { leaveFurn(o); o.state = 'air'; o.vh = 200; o.sleepT = 0; say(o, pick(['hey!', 'I was using that!', 'whoa']), 1.2); }
+      }
+      if (!drag.moved) return;
+      const qx = x + drag.offX, qy = y + drag.offY;
+      if (b.kind === 'wall') { const px = wallPx(); f.u = clamp((qx - R.backL) / (R.backR - R.backL), 0.03, 0.97); f.yf = clamp((qy - b.H * px / 2 - R.backT) / (R.backB - R.backT), 0.06, 0.9); }
+      else if (b.kind === 'ceil') { f.u = clamp(uFromX(qx, f.z), 0.03, 0.97); const q = furnScreen(f); f.cord = clamp(f.cord + (qy - q.y) / q.px, 1, 120); }
+      else if (b.kind === 'rug') { f.z = clamp(zFromY(qy), 0, 1); f.u = clamp(uFromX(qx, f.z), 0.03, 0.97); }
+      else {
+        if (qy >= footY(f.z) - 2) { f.z = clamp(zFromY(qy), 0, 1); f.h = 0; } else f.h = Math.min(500, (footY(f.z) - qy) / depthScale(f.z));
+        f.u = clamp(uFromX(qx, f.z), 0.03, 0.97); f.vh = 0; f.vu = 0;
+      }
+      return;
+    }
     if (!drag.moved && Math.hypot(x - drag.sx, y - drag.sy) > 5) {
       drag.moved = true;
       const c = drag.c;
@@ -3474,6 +4166,17 @@
     if (!drag) return;
     const d = drag; drag = null;
     cv.style.cursor = 'default';
+    if (d.fu) {
+      const f = d.fu; f.held = false;
+      if (!d.moved) { clickFurn(f); return; }
+      if (f.base.kind === 'floor') {
+        const ds = depthScale(f.z);
+        f.vh = f.h > 0 ? clamp(-d.vy / ds * 0.5, -1200, 900) : 0;
+        f.vu = clamp(d.vx / pxPerU(f.z) * 0.35, -0.7, 0.7);
+        if (f.h <= 0 && f.vh <= 0) f.vh = 0;
+      }
+      return;
+    }
     if (d.f) {
       const f = d.f; f.held = false;
       const { x, y } = local(ev);
@@ -3571,7 +4274,7 @@
     let clearArmed = 0;
     $('#clear').onclick = () => {
       if (performance.now() - clearArmed > 2000) { clearArmed = performance.now(); $('#clear').textContent = 'Sure?'; setTimeout(() => ($('#clear').textContent = 'Clear room'), 2000); return; }
-      S.clawds.forEach(c => removeClawd(c, true)); S.clawds = []; S.marks = []; S.splats = []; S.plants = []; S.holes = []; S.portals = []; S.cracks = []; S.wallCracks = []; S.selected.clear(); S.floor = []; S.traps = []; S.games = []; S.projs = []; S.weather = null; S.socials = []; S.tag = null; S.conga = null;
+      S.clawds.forEach(c => removeClawd(c, true)); S.clawds = []; S.marks = []; S.splats = []; S.plants = []; S.holes = []; S.portals = []; S.cracks = []; S.wallCracks = []; S.selected.clear(); S.floor = []; S.traps = []; S.games = []; S.furn = []; S.projs = []; S.weather = null; S.socials = []; S.tag = null; S.conga = null;
       $('#clear').textContent = 'Clear room'; clearArmed = 0; SFX.play('remove'); refreshTarget();
     };
     document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button'); if (b && b.id !== 'sound') SFX.play('click', 0.03); }, true);
@@ -3662,6 +4365,40 @@
     $('#item-rain').onclick = () => { for (let i = 0; i < 25; i++) dropItem(pick(I.list), rnd(0.04, 0.96), rnd(0.03, 0.97), rnd(300, 700), 0); SFX.play('whoosh'); toast('☔ It is raining items.'); };
     $('#drop-item').onclick = () => { targets().forEach(c => { if (!c.item) return; dropItem(c.item, clamp(c.u + c.dir * 0.05, 0.01, 0.99), c.z, 30, 250); giveItem(c, null); c.gameCd = S.time + 2; }); SFX.play('remove'); };
     renderItems();
+
+    // furniture
+    $('#furn-count').textContent = FURN.list.length.toLocaleString();
+    const fcats = $('#furn-cats'), fgrid = $('#furn-grid');
+    let fcat = 'All', fquery = '', fshown = 120;
+    for (const cName of FURN.CATS) {
+      const b = document.createElement('button');
+      b.className = 'chip' + (cName === 'All' ? ' active' : ''); b.textContent = cName;
+      b.onclick = () => { fcat = cName; fshown = 120; fcats.querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === b)); renderFurn(); };
+      fcats.appendChild(b);
+    }
+    function renderFurn() {
+      const q = fquery.trim().toLowerCase();
+      const all = FURN.list.filter(it => (fcat === 'All' || it.base.cat === fcat) && (!q || it.name.toLowerCase().includes(q) || it.base.cat.toLowerCase().includes(q)));
+      fgrid.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      for (const it of all.slice(0, fshown)) {
+        const b = document.createElement('button');
+        b.className = 'item'; b.title = `${it.name} (${it.base.cat})`;
+        b.innerHTML = `<img alt="" src="${FURN.icon(it)}"><span>${it.name}</span>`;
+        b.onclick = () => placeFurn(it);
+        frag.appendChild(b);
+      }
+      fgrid.appendChild(frag);
+      $('#furn-shown').textContent = `Showing ${Math.min(fshown, all.length).toLocaleString()} of ${all.length.toLocaleString()}`;
+      $('#more-furn').style.display = all.length > fshown ? '' : 'none';
+    }
+    $('#more-furn').onclick = () => { fshown += 240; renderFurn(); };
+    let fqt;
+    $('#furn-search').oninput = e => { clearTimeout(fqt); fqt = setTimeout(() => { fquery = e.target.value; fshown = 120; renderFurn(); }, 120); };
+    $('#furn-random').onclick = () => placeFurn(pick(FURN.list));
+    $('#furn-furnish').onclick = () => furnishRoom();
+    $('#furn-clear').onclick = () => { if (!S.furn.length) return; S.furn.slice().forEach(f => removeFurn(f, true)); SFX.play('remove'); toast('🧹 All furniture removed.'); };
+    renderFurn();
   }
 
   // ---------- boot ----------
@@ -3680,10 +4417,11 @@
     const [a, b] = spawn(2, { noRoll: true });
     if (a && b) { a.u = 0.45; b.u = 0.55; a.z = b.z = 0.5; fallInLove(a, b); if (params.has('baby')) { a.loveT = b.loveT = 99; setTimeout(() => haveBaby(a, b), 2500); } }
   }
+  if (params.has('furnish')) furnishRoom();
   if (params.has('n')) spawn(clamp(+params.get('n') || 0, 0, MAX_CLAWDS));
   refreshTarget();
   requestAnimationFrame(frame);
 
   // little debug / console API
-  window.sandbox = { S, spawn, giveItem, damage, dropItem, fallInLove, haveBaby, ffwd(sec) { ffwd = true; try { for (let t = 0; t < sec; t += 0.033) frame(last + 33); } finally { ffwd = false; last = performance.now(); } }, items: I, powers: POWERS.map(p => p[0]), byName: n => I.list.find(i => i.name.toLowerCase() === n.toLowerCase()) };
+  window.sandbox = { S, spawn, giveItem, damage, dropItem, fallInLove, haveBaby, placeFurn, furnishRoom, removeFurn, FURN, ffwd(sec) { ffwd = true; try { for (let t = 0; t < sec; t += 0.033) frame(last + 33); } finally { ffwd = false; last = performance.now(); } }, items: I, powers: POWERS.map(p => p[0]), byName: n => I.list.find(i => i.name.toLowerCase() === n.toLowerCase()) };
 })();

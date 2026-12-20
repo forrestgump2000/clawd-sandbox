@@ -48,9 +48,9 @@ body.panel-open #panel { display: flex; }
 .row.small button { padding: 2px 6px; font-size: 11px; margin-left: 4px; box-shadow: 1px 1px 0 var(--ink); }
 .wide { width: 100%; }
 
-#cats { display: flex; flex-wrap: wrap; gap: 4px; }
+#cats, #furn-cats { display: flex; flex-wrap: wrap; gap: 4px; }
 .chip { padding: 2px 7px; font-size: 11px; box-shadow: none; border-width: 1.5px; }
-#items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+#items, #furn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .item { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 3px; box-shadow: none; border: 1.5px solid var(--line); white-space: normal; }
 .item:hover { border-color: var(--ink); background: #fff; box-shadow: 2px 2px 0 var(--ink); }
 .item img { width: 40px; height: 40px; image-rendering: pixelated; }
