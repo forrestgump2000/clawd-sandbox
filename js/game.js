@@ -33,7 +33,7 @@
   // ---------- state ----------
   const S = {
     clawds: [], parts: [], fx: [], marks: [], splats: [], plants: [], holes: [], portals: [], projs: [], cracks: [], wallCracks: [],
-    floor: [], traps: [], games: [], weather: null, nextFid: 1,
+    floor: [], traps: [], games: [], weather: null, nextFid: 1, socials: [], tag: null, conga: null,
     selected: new Set(), mode: 'move', time: 0, shake: 0, flash: 0, flashColor: '#fff', glitchT: 0, nextId: 1,
     stats: { spawned: 0, rogue: 0, virus: 0, escaped: 0, exploded: 0, robber: 0, fallen: 0 }, escapees: [],
   };
@@ -110,7 +110,7 @@
       state: 'idle', st: rnd(0.3, 2), target: null, walkT: 0, blinkT: rnd(1, 5), blink: 0, speech: null,
       charred: 0, frozen: 0, invisT: 0, boostT: 0, shieldT: 0, kind: 'normal', t: 0, squash: 0, bob: 0, cd: {},
       trail: [], hist: [], rot: 0, spin: 0, dance: 0, flyH: rnd(60, 200), portalCd: 0, chuteDelay: -1, pose: null, dead: false,
-      hp: MAX_HP, maxHp: MAX_HP, hpShow: 0, lastHit: -99, sleepT: 0, dying: 0, loot: [], game: null, seek: null, chase: null, gameCd: 0,
+      hp: MAX_HP, maxHp: MAX_HP, hpShow: 0, lastHit: -99, sleepT: 0, dying: 0, loot: [], game: null, seek: null, chase: null, gameCd: 0, soc: null, spose: null, socCd: 0, conga: null,
     };
     return Object.assign(c, o);
   }
@@ -154,6 +154,7 @@
       made.push(c);
     }
     SFX.play('pop');
+    reactSpawn(made);
     return made;
   }
 
@@ -838,6 +839,7 @@
     if (o.shieldT > 0 || o.powers.has('shield')) return;
     amt = Math.max(1, Math.round(amt * rnd(0.8, 1.2)));
     o.hp -= amt; o.hpShow = 3; o.lastHit = S.time;
+    if (o.hp > 0) reactHit(o, amt);
     const p = proj(o);
     addP({ kind: 'txt', text: '-' + amt, x: p.x + rnd(-10, 10), y: p.y - 9 * p.P, vx: rnd(-15, 15), vy: -70, size: 12 + Math.min(10, amt / 12), color: '#E84A5F', life: 0.9 });
     if (o.kind === 'robber' && o.loot.length && amt >= 8) spillLoot(o, pick(['BUSTED!', 'my loot!', 'not the loot!']));
@@ -852,6 +854,8 @@
     for (const o of S.clawds) { if (o.carriedBy === c) o.carriedBy = null; if (o.chase === c) o.chase = null; }
     c.carrying = null;
     S.stats.fallen++;
+    reactKO(c);
+    if (c.soc) endSocial(c.soc);
     say(c, pick(['tell my items I loved them', 'x_x', 'I regret nothing', 'avenge me', 'it took a LOT', 'worth it']), 2.4);
     toast(`💀 A Clawd went down after ${why || 'one hit too many'}. (That took a lot.)`);
     SFX.play('remove');
@@ -1053,7 +1057,7 @@
   const ROLE = c => (c.item && c.item.base.sport) || '';
   function findGames() {
     if (S.games.length >= 25) return;
-    const free = S.clawds.filter(c => !c.dead && c.dying <= 0 && !c.game && c.gameCd <= S.time && c.state !== 'held' && c.kind !== 'robber' && c.kind !== 'virus' && c.sleepT <= 0);
+    const free = S.clawds.filter(c => !c.dead && c.dying <= 0 && !c.game && !c.soc && !c.conga && c.gameCd <= S.time && c.state !== 'held' && c.kind !== 'robber' && c.kind !== 'virus' && c.sleepT <= 0);
     const by = {};
     for (const c of free) { const r = ROLE(c); if (r) (by[r] = by[r] || []).push(c); }
     const pairUp = (A, B, type, maxD = 0.9) => {
@@ -1609,6 +1613,312 @@
     },
   });
 
+  // =====================================================================
+  // Social life: Clawds meet up and do things together
+  // =====================================================================
+  const CONVOS = [
+    [['hi!', 'hey!'], ['how are you?', 'pixelated. you?'], ['same', ':)']],
+    [['nice room', 'very white'], ['we should paint it', 'someone tried. the floor is still pink']],
+    [['seen any rogues?', "don't jinx it"], ['...', '...'], ['ok I saw one', 'NOOO']],
+    [['did you hear that?', 'hear what?'], ['exactly', '?']],
+    [['I can fly, you know', 'only with a power'], ['details', 'lol']],
+    [['wanna be friends?', 'already are!'], ['yay', 'yay']],
+    [['what is outside the room?', 'the browser, I think'], ['spooky', 'very']],
+    [['I lost my pencil', 'which one?'], ['the 11,830th one', 'oof']],
+    [['knock knock', "who's there?"], ['Clawd', 'Clawd who?'], ['Clawd you hear me?', '...boo']],
+    [['you look orange today', 'I always look orange'], ['it suits you', 'thanks!']],
+    [['is that a robber?', 'hide your stuff'], ['too late', 'classic']],
+    [['I dreamt I was a crab', 'we kind of are'], ['oh', 'yeah']],
+    [['beep', 'boop'], ['beep boop?', 'BEEP BOOP']],
+    [['the cursor is watching us', 'wave!'], ['*waves*', '*waves*']],
+  ];
+  const SOCIAL_FREE = c => c.kind === 'normal' && !c.dead && c.dying <= 0 && !c.game && !c.soc && !c.seek && !c.chase && c.h < 1
+    && (c.state === 'idle' || c.state === 'walk') && c.sleepT <= 0 && c.frozen <= 0 && (c.socCd || 0) <= S.time && !(c.conga) && !(S.tag && S.tag.it === c);
+  function socialScan() {
+    const free = S.clawds.filter(SOCIAL_FREE);
+    if (free.length < 2 || S.socials.length > 40) return;
+    // try a handful of random pairings each scan, so big rooms stay cheap
+    const tries = Math.min(12, free.length);
+    for (let i = 0; i < tries; i++) {
+      const a = pick(free);
+      if (a.soc || !chance(0.5)) continue;
+      let b = null, bd = 0.2;
+      for (const o of free) { if (o === a || o.soc) continue; const d = Math.hypot(o.u - a.u, (o.z - a.z) * 1.3); if (d < bd) { bd = d; b = o; } }
+      if (!b) continue;
+      startSocial(chooseSocial(a, b), a, b);
+    }
+    // group fun, rarely
+    if (!S.tag && free.length >= 4 && chance(0.012)) startTag(pick(free));
+    else if (!S.conga && free.length >= 4 && chance(0.012)) startConga(pick(free));
+  }
+  function chooseSocial(a, b) {
+    const isFood = c => c.item && (c.item.base.anim === 'eat' || c.item.base.anim === 'drink');
+    if (isFood(a) && !b.item && chance(0.6)) return 'share';
+    if (isFood(b) && !a.item && chance(0.6)) return 'share';
+    if (a.item && b.item && chance(0.3)) return 'trade';
+    if ((a.item || b.item) && chance(0.2)) return 'showoff';
+    const r = Math.random();
+    return r < 0.4 ? 'chat' : r < 0.58 ? 'highfive' : r < 0.72 ? 'hug' : r < 0.84 ? 'danceoff' : r < 0.93 ? 'race' : 'argue';
+  }
+  function startSocial(type, a, b) {
+    if ((type === 'share' || type === 'showoff') && !a.item) [a, b] = [b, a];
+    const gap = { chat: 0.07, highfive: 0.055, hug: 0.034, danceoff: 0.1, trade: 0.06, share: 0.06, showoff: 0.06, argue: 0.06, race: 0.05 }[type];
+    const mu = clamp((a.u + b.u) / 2, 0.06, 0.94), mz = clamp((a.z + b.z) / 2, 0.02, 0.98);
+    const left = a.u <= b.u;
+    const s = { type, a, b, t: 0, started: false, step: 0, convo: pick(CONVOS), spots: new Map([[a, { u: mu + (left ? -1 : 1) * gap / 2, z: mz }], [b, { u: mu + (left ? 1 : -1) * gap / 2, z: mz }]]) };
+    if (type === 'race') {
+      const dir = mu < 0.5 ? 1 : -1;
+      s.spots = new Map([[a, { u: mu, z: clamp(mz - 0.04, 0, 1) }], [b, { u: mu, z: clamp(mz + 0.04, 0, 1) }]]);
+      s.finish = clamp(mu + dir * 0.4, 0.05, 0.95); s.dir = dir;
+    }
+    for (const c of [a, b]) { c.soc = s; c.atSpot = false; if (c.ist) c.ist.using = false; if (c.state === 'use') c.state = 'idle'; }
+    S.socials.push(s);
+  }
+  function endSocial(s) {
+    if (s.over) return;
+    s.over = true;
+    for (const c of [s.a, s.b]) {
+      if (c.soc !== s) continue;
+      c.soc = null; c.spose = null; c.socCd = S.time + rnd(8, 20); c.atSpot = false;
+      if (c.state === 'use' || c.state === 'walk') { c.state = 'idle'; c.st = rnd(0.5, 2); c.target = null; }
+    }
+  }
+  function socBrain(c, dt) {
+    const s = c.soc, sp = s.spots.get(c); if (!sp) return;
+    if (s.type === 'race' && s.started) return; // the race moves them itself
+    const du = sp.u - c.u, dz = sp.z - c.z, d = Math.hypot(du, dz);
+    if (d > 0.01) {
+      c.state = 'walk'; c.atSpot = false;
+      const v = moveSpeed(c) * 1.3;
+      c.u += du / d * v * dt; c.z += dz / d * v * dt * 1.2;
+      if (Math.abs(du) > 0.002) c.dir = du > 0 ? 1 : -1;
+      c.walkT += dt * 1.3;
+    } else {
+      c.state = 'use'; c.atSpot = true;
+      const o = s.a === c ? s.b : s.a;
+      if (s.type !== 'race') c.dir = o.u > c.u ? 1 : -1;
+    }
+  }
+  function hop(c, v = 280) { if (c.h < 1 && c.state !== 'held') { c.state = 'air'; c.vh = v; c.vu = 0; } }
+  function heart(c) { const p = proj(c); addP({ kind: 'txt', text: '♥', x: p.x + rnd(-4, 4) * p.P, y: p.y - 9 * p.P, vx: rnd(-20, 20), vy: -50, size: rnd(12, 18), color: pick(['#FF6FB5', '#E84A5F', '#FF9BD2']), life: 1.2, wave: true }); }
+  function note(c) { const p = proj(c); addP({ kind: 'txt', text: pick(['♪', '♫']), x: p.x + rnd(-5, 5) * p.P, y: p.y - 9 * p.P, vx: rnd(-25, 25), vy: -55, size: rnd(12, 17), color: hsl(rnd(360), 70, 50), life: 1.1, wave: true }); }
+  const SOCIAL = {
+    chat(s, dt) {
+      const lines = s.convo.flat();
+      const beat = 1.35;
+      const i = Math.floor(s.t / beat);
+      if (i !== s.step && i < lines.length) { s.step = i; const who = i % 2 ? s.b : s.a; say(who, lines[i], beat * 1.1); if (chance(0.3)) who.squash = 0.3; }
+      for (const c of [s.a, s.b]) c.spose = { hand: (Math.floor(s.t / beat) % 2 ? s.b : s.a) === c ? Math.floor(s.t * 5) % 2 : 0 };
+      if (s.t > lines.length * beat + 0.8) endSocial(s);
+    },
+    highfive(s, dt) {
+      const k = s.t;
+      for (const c of [s.a, s.b]) c.spose = { hand: k > 0.3 ? 2 : 1 };
+      if (s.step === 0 && k > 0.6) {
+        s.step = 1; hop(s.a, 240); hop(s.b, 240);
+        const pa = proj(s.a), pb = proj(s.b), x = (pa.x + pb.x) / 2, y = Math.min(pa.y, pb.y) - 12 * pa.P;
+        burst(x, y, 12, ['#F2C94C', '#ffffff', '#F2994A'], 160, 4, 150, 0.5);
+        text(x, y - 10, pick(['*CLAP*', 'HIGH FIVE!', 'up top!', 'yeah!']), '#1a1a1a', 14, 1.1);
+        SFX.play('pop');
+      }
+      if (k > 1.7) endSocial(s);
+    },
+    hug(s, dt) {
+      for (const c of [s.a, s.b]) c.spose = { hand: 1, other: 1, bob: sin(s.t * 6) * 0.25 };
+      if (chance(dt * 4)) heart(chance(0.5) ? s.a : s.b);
+      if (s.step === 0) { s.step = 1; if (chance(0.5)) say(s.a, pick(['hug!', 'friend!', 'bring it in']), 1.2); }
+      if (s.step === 1 && s.t > 1.2) { s.step = 2; for (const o of nearby(s.a, 0.25)) if (o !== s.b && chance(0.35) && !o.soc) say(o, pick(['aww', 'cute', 'wholesome']), 1.2); }
+      if (s.t > 2.6) endSocial(s);
+    },
+    danceoff(s, dt) {
+      const turn = Math.floor(s.t / 1.4) % 2 ? s.b : s.a, other = turn === s.a ? s.b : s.a;
+      if (s.step === 0) { s.step = 1; say(s.a, pick(['DANCE OFF!', 'bet you cannot do this', 'music, please']), 1.4); }
+      turn.spose = { hand: Math.floor(s.t * 6) % 3, other: Math.floor(s.t * 6 + 1) % 3, bob: -Math.abs(sin(s.t * 12)) * 0.9 };
+      other.spose = { hand: 0, other: 0, bob: -Math.abs(sin(s.t * 3)) * 0.2 };
+      turn.dir = Math.floor(s.t * 3) % 2 ? 1 : -1;
+      if (chance(dt * 5)) note(turn);
+      if (s.t > 5.6 && s.step === 1) {
+        s.step = 2;
+        const w = chance(0.5) ? s.a : s.b, l = w === s.a ? s.b : s.a;
+        say(l, pick(['ok you win', 'respect', 'teach me']), 1.6); say(w, pick(['YEAH', 'too easy', 'champ']), 1.6);
+        hop(w, 320);
+      }
+      if (s.t > 7) endSocial(s);
+    },
+    trade(s) {
+      for (const c of [s.a, s.b]) c.spose = { hand: 1 };
+      if (s.step === 0) { s.step = 1; say(s.a, pick([`trade my ${s.a.item.base.name} for your ${s.b.item.base.name}?`, 'wanna trade?', 'swap?']), 1.6); }
+      if (s.step === 1 && s.t > 1.6) {
+        s.step = 2;
+        if (chance(0.7)) {
+          const ia = s.a.item, ib = s.b.item;
+          giveItem(s.a, ib); giveItem(s.b, ia);
+          say(s.b, pick(['deal!', 'sure!', 'ooh ok']), 1.3);
+          const pa = proj(s.a), pb = proj(s.b); burst((pa.x + pb.x) / 2, pa.y - 6 * pa.P, 8, ['#F2C94C', '#ffffff'], 100, 3, 100, 0.4); SFX.play('pop');
+        } else say(s.b, pick(['no way', 'mine.', 'nah, I like it']), 1.3);
+      }
+      if (s.t > 3) endSocial(s);
+    },
+    share(s) {
+      s.a.spose = { hand: 1 };
+      if (s.step === 0) { s.step = 1; say(s.a, pick(['want some?', 'here, try this', 'sharing is caring']), 1.5); }
+      if (s.step === 1 && s.t > 1.5 && s.a.item) {
+        s.step = 2;
+        giveItem(s.b, s.a.item); giveItem(s.a, null);
+        say(s.b, pick(['thanks!', 'yum!', 'you are the best']), 1.4); heart(s.b); heart(s.a); SFX.play('pop');
+      }
+      if (s.t > 3) endSocial(s);
+    },
+    showoff(s) {
+      s.a.spose = { hand: 2 };
+      if (s.step === 0 && s.a.item) { s.step = 1; say(s.a, pick([`check out my ${s.a.item.base.name}`, 'look what I found', 'behold!']), 1.6); }
+      if (s.step === 1 && s.t > 1.6) { s.step = 2; say(s.b, pick(['ooooh', 'so cool', 'I want one', 'meh', 'where did you get that?']), 1.4); if (chance(0.4)) hop(s.b, 200); }
+      if (s.t > 3.2) endSocial(s);
+    },
+    argue(s, dt) {
+      const L = [[`that's MY spot`, 'no, MINE'], ['you bumped me', 'did not'], ['pencils > crayons', 'take that back']];
+      if (!s.lines) s.lines = pick(L);
+      for (const c of [s.a, s.b]) c.spose = { hand: Math.floor(s.t * 4 + (c === s.a ? 0 : 1)) % 2, bob: sin(s.t * 20) * 0.08 };
+      if (s.step === 0) { s.step = 1; say(s.a, s.lines[0], 1.3); }
+      if (s.step === 1 && s.t > 1.3) { s.step = 2; say(s.b, s.lines[1], 1.3); }
+      if (s.step === 2 && s.t > 2.6) {
+        s.step = 3;
+        const shover = chance(0.5) ? s.a : s.b, other = shover === s.a ? s.b : s.a;
+        knock(other, shover.dir, 260, rnd(3, 8), 'a silly argument');
+        const p = proj(other); text(p.x, p.y - 10 * p.P, 'SHOVE', '#E84A5F', 13, 0.8);
+        s.shover = shover; s.other = other;
+      }
+      if (s.step === 3 && s.t > 4.2) { s.step = 4; say(s.shover, pick(['sorry...', 'my bad', 'friends?']), 1.5); }
+      if (s.step === 4 && s.t > 5.6) { s.step = 5; say(s.other, pick(['friends.', 'fine. friends.', 'ok :)']), 1.5); heart(s.other); }
+      if (s.t > 6.5) endSocial(s);
+    },
+    race(s, dt) {
+      if (!s.started) {
+        if (s.t < 0.2) say(s.a, pick(['race you!', 'first one to the wall wins', 'ready? GO!']), 1.4);
+        for (const c of [s.a, s.b]) { c.dir = s.dir; c.spose = null; }
+        if (s.t > 1.4) { s.started = true; s.t0 = s.t; const p = proj(s.a); text(p.x, p.y - 12 * p.P, 'GO!', '#2EBD6B', 16, 0.9); SFX.play('whoosh'); s.spd = [rnd(0.85, 1.25), rnd(0.85, 1.25)]; }
+        return;
+      }
+      let winner = null;
+      [s.a, s.b].forEach((c, i) => {
+        if (c.state === 'air' || c.state === 'held') return;
+        c.state = 'walk'; c.dir = s.dir;
+        c.u = clamp(c.u + s.dir * moveSpeed(c) * 2.4 * s.spd[i] * dt, 0.01, 0.99); c.walkT += dt * 2.5;
+        if (chance(dt * 6)) { const p = proj(c); addP({ kind: 'cloud', x: p.x - s.dir * 4 * p.P, y: p.fy, vx: -s.dir * 40, vy: -10, size: 5, color: '#e6e6e6', life: 0.4 }); }
+        if ((c.u - s.finish) * s.dir >= 0 && !winner) winner = c;
+      });
+      if (winner) {
+        const l = winner === s.a ? s.b : s.a;
+        say(winner, pick(['WINNER!', 'first!', 'too fast']), 1.6); say(l, pick(['rematch!', 'you cheated', 'next time']), 1.6);
+        hop(winner, 330);
+        endSocial(s);
+      } else if (s.t - s.t0 > 8) endSocial(s);
+    },
+  };
+  function updateSocials(dt) {
+    for (const s of S.socials) {
+      if (s.over) continue;
+      const ok = c => !c.dead && c.dying <= 0 && c.soc === s && c.state !== 'held' && !c.game && c.frozen <= 0;
+      if (!ok(s.a) || !ok(s.b)) { endSocial(s); continue; }
+      s.wait = (s.wait || 0) + dt;
+      if (!s.ready) {
+        if (s.a.atSpot && s.b.atSpot) s.ready = true;
+        else if (s.wait > 8) { endSocial(s); continue; }
+        else continue;
+      }
+      s.t += dt;
+      SOCIAL[s.type](s, dt);
+    }
+    S.socials = S.socials.filter(s => !s.over);
+  }
+
+  // ---- group games: tag and conga line ----
+  function startTag(it) {
+    S.tag = { it, until: S.time + rnd(18, 28), noBack: null, grace: S.time + 1 };
+    say(it, pick(["TAG! I'm it!", "let's play tag!", 'tag, anyone? no? TAG!']), 1.8);
+    SFX.play('alarm');
+  }
+  function tagBrain(c, dt) {
+    const T = S.tag;
+    if (!T) return false;
+    if (T.it.dead || T.it.dying > 0 || S.time > T.until) { const p = proj(T.it); if (!T.it.dead) text(p.x, p.y - 12 * p.P, 'tag is over!', '#1a1a1a', 13, 1.4); S.tag = null; return false; }
+    if (c.kind !== 'normal' || c.game || c.soc || c.conga) return false;
+    if (c === T.it) {
+      if (S.time < T.grace) { c.state = 'idle'; return true; }
+      let best = null, bd = 1e9;
+      for (const o of S.clawds) { if (o === c || o === T.noBack || o.kind !== 'normal' || o.game || o.dead || o.dying > 0 || o.state === 'held') continue; const d = Math.hypot(o.u - c.u, o.z - c.z); if (d < bd) { bd = d; best = o; } }
+      if (!best) return false;
+      c.state = 'walk'; c.target = { u: best.u, z: best.z }; c.boostT = Math.max(c.boostT, 0.1);
+      if (bd < 0.03) {
+        T.noBack = c; T.it = best; T.grace = S.time + 1.2;
+        say(best, pick(["I'm it!", 'nooo', 'no tag backs!', 'you are SO going down']), 1.4);
+        const p = proj(best); text(p.x, p.y - 12 * p.P, 'TAG!', '#E84A5F', 15, 0.9); SFX.play('pop');
+        c.target = { u: clamp(c.u - (best.u - c.u) * 6, 0.03, 0.97), z: rnd(0.05, 0.95) };
+      }
+      return true;
+    }
+    const it = T.it, d = Math.hypot(it.u - c.u, it.z - c.z);
+    if (d < 0.22 && c.state !== 'use') {
+      c.state = 'walk';
+      const awayU = c.u + Math.sign(c.u - it.u || 1) * 0.25, awayZ = c.z + Math.sign(c.z - it.z || 1) * 0.2;
+      c.target = { u: clamp(awayU, 0.03, 0.97), z: clamp(awayZ, 0.02, 0.98) };
+      if (chance(dt * 0.5)) say(c, pick(['can\'t catch me', 'AAA', 'too slow!', 'run!!']), 1);
+      return false; // keep normal walking toward the new target
+    }
+    return false;
+  }
+  function startConga(lead) {
+    const near = S.clawds.filter(o => o !== lead && SOCIAL_FREE(o)).sort((x, y) => Math.hypot(x.u - lead.u, x.z - lead.z) - Math.hypot(y.u - lead.u, y.z - lead.z)).slice(0, Math.floor(rnd(3, 8)));
+    if (near.length < 2) return;
+    S.conga = { line: [lead, ...near], until: S.time + rnd(12, 18) };
+    S.conga.line.forEach(c => { c.conga = S.conga; if (c.ist) c.ist.using = false; });
+    say(lead, pick(['CONGA LINE!', 'everybody follow me!', 'party time!']), 2);
+    SFX.play('magic');
+  }
+  function congaBrain(c, dt) {
+    const L = S.conga;
+    if (!L || c.conga !== L) return false;
+    if (S.time > L.until) { L.line.forEach(o => { o.conga = null; o.socCd = S.time + 5; }); S.conga = null; return false; }
+    L.line = L.line.filter(o => !o.dead && o.dying <= 0 && o.conga === L);
+    if (L.line.length < 2) { L.line.forEach(o => o.conga = null); S.conga = null; return false; }
+    const i = L.line.indexOf(c);
+    if (c.state === 'use') c.state = 'idle';
+    c.dance = 0.3;
+    if (i === 0) {
+      if (!c.target || c.state !== 'walk' || Math.hypot(c.target.u - c.u, c.target.z - c.z) < 0.02) { c.state = 'walk'; c.target = { u: rnd(0.1, 0.9), z: rnd(0.1, 0.9) }; }
+      if (chance(dt * 3)) note(c);
+      return false;
+    }
+    const lead = L.line[i - 1];
+    const tu = lead.u - lead.dir * 0.035, tz = lead.z;
+    const d = Math.hypot(tu - c.u, tz - c.z);
+    if (d > 0.006) {
+      c.state = 'walk';
+      const v = moveSpeed(c) * clamp(d * 25, 0.5, 1.6);
+      c.u += (tu - c.u) / d * v * dt; c.z += (tz - c.z) / d * v * dt;
+      if (Math.abs(tu - c.u) > 0.002) c.dir = tu > c.u ? 1 : -1;
+      c.walkT += dt;
+    } else { c.state = 'idle'; c.st = 0.3; c.dir = lead.dir; }
+    return true;
+  }
+
+  // ---- small reactions ----
+  function onlookers(c, r, n) { return nearby(c, r, o => o.kind === 'normal' && !o.dead && o.dying <= 0 && !o.speech && o.state !== 'held').slice(0, n); }
+  function reactHit(o, amt) {
+    if (amt < 3 || !chance(amt > 25 ? 0.5 : 0.18)) return;
+    const w = onlookers(o, 0.25, 1)[0]; if (!w) return;
+    say(w, pick(amt > 25 ? ['you ok?!', 'OOF', 'that looked bad', 'medic!'] : ['lol', 'haha', 'ouch', 'clumsy', 'nice one']), 1.2);
+    w.dir = o.u > w.u ? 1 : -1;
+  }
+  function reactSpawn(made) {
+    if (made.length !== 1 || S.clawds.length < 3) return;
+    const c = made[0];
+    for (const w of onlookers(c, 0.35, 2)) { if (chance(0.6)) { say(w, pick(['welcome!', 'hi new friend', 'oh hello', 'a new one!', 'hey!']), 1.4); w.dir = c.u > w.u ? 1 : -1; } }
+  }
+  function reactKO(c) {
+    for (const w of onlookers(c, 0.4, 4)) { say(w, pick(['NOOO', 'not like this', 'rest easy, buddy', ':(', 'they took a LOT']), 2); w.dir = c.u > w.u ? 1 : -1; w.socCd = S.time + 6; }
+  }
+
   function plant(u, z, item) {
     if (!item) return;
     if (S.plants.length > 200) S.plants.shift();
@@ -1690,7 +2000,7 @@
     }
 
     updatePowers(c, dt);
-    if (c.item && c.frozen <= 0 && !c.game && c.sleepT <= 0) updateItem(c, dt);
+    if (c.item && c.frozen <= 0 && !c.game && !c.soc && !c.conga && c.sleepT <= 0) updateItem(c, dt);
     if (c.sleepT > 0) {
       c.sleepT -= dt; if (c.state === 'walk' || c.state === 'use') c.state = 'idle'; c.st = 1;
       if (chance(dt * 1.5)) { const p = proj(c); addP({ kind: 'txt', text: 'z', x: p.x, y: p.y - 4 * p.P, vx: 20, vy: -30, size: rnd(12, 18), color: '#9B51E0', life: 1.4, wave: true }); }
@@ -1731,7 +2041,7 @@
     } else {
       // grounded-ish brain
       if (c.dance > 0) c.bob = -Math.abs(sin(c.t * 10)) * 0.8; else c.bob = 0;
-      if (c.frozen <= 0 && c.sleepT <= 0) { if (c.game) gameBrain(c, dt); else brain(c, dt); }
+      if (c.frozen <= 0 && c.sleepT <= 0) { if (c.game) gameBrain(c, dt); else if (c.soc) socBrain(c, dt); else brain(c, dt); }
       if (hov != null) { c.h += (hov - c.h) * Math.min(1, dt * 2.5); c.vh = 0; }
       else if (c.h > 0.5) { c.state = 'air'; c.vh = 0; }
       else c.h = 0;
@@ -1886,6 +2196,8 @@
     SFX.play('pop');
   }
   function brain(c, dt) {
+    if (S.conga && c.conga && congaBrain(c, dt)) return;
+    if (S.tag && tagBrain(c, dt)) return;
     if (c.state === 'use') return;
     if (c.chase) {
       const r = c.chase;
@@ -2407,13 +2719,14 @@
     }
 
     const legFrame = c.state === 'walk' && c.h < 1 ? Math.floor(c.walkT * 9) % 2 : (c.state === 'held' || c.state === 'carried') ? Math.floor(S.time * 12) % 2 : -1;
-    const armHand = item && !pose.hide && !pose.worn ? (pose.armUp || 0) : (c.state === 'chute' || c.state === 'held' || c.state === 'carried' ? 1 : c.carrying ? 2 : 0);
-    const armOther = pose.both ? (pose.armUp || 0) : c.state === 'chute' || c.state === 'held' || c.state === 'carried' ? 1 : c.carrying ? 2 : (c.dance > 0 ? (Math.floor(c.t * 4) % 2) : 0);
+    const sp = c.spose;
+    const armHand = sp && sp.hand != null ? sp.hand : item && !pose.hide && !pose.worn ? (pose.armUp || 0) : (c.state === 'chute' || c.state === 'held' || c.state === 'carried' ? 1 : c.carrying ? 2 : 0);
+    const armOther = sp && sp.other != null ? sp.other : pose.both ? (pose.armUp || 0) : c.state === 'chute' || c.state === 'held' || c.state === 'carried' ? 1 : c.carrying ? 2 : (c.dance > 0 ? (Math.floor(c.t * 4) % 2) : 0);
     let eyeColor = '#1a1a1a';
     if (c.powers.has('laser')) eyeColor = '#ff2d2d';
     if (c.kind === 'virus') eyeColor = chance(0.5) ? '#ff2d2d' : '#1a1a1a';
 
-    const bob = (c.bob || 0) + (pose.bob || 0);
+    const bob = (c.bob || 0) + (pose.bob || 0) + (sp && sp.bob || 0);
     const col = bodyColor(c);
     const spriteOpts = { color: col, legFrame, armUp: armOther, armUpHand: armHand, dir: c.dir, blink: c.blink > 0 || c.sleepT > 0 || !!pose.lie, mask: c.kind === 'rogue', robber: c.kind === 'robber', dead: c.dying > 0, eyeColor, bob };
 
@@ -2690,6 +3003,8 @@
     updateEscapees(dt);
     updateFloor(dt);
     updateGames(dt);
+    updateSocials(dt);
+    socScan -= dt; if (socScan <= 0) { socScan = 0.6; socialScan(); }
     gameScan -= dt; if (gameScan <= 0) { gameScan = 0.7; findGames(); }
     for (const t of S.traps) t.life -= dt; if (S.traps.length && S.time % 1 < dt) S.traps = S.traps.filter(t => t.life > 0);
     for (const m of S.marks) m.life -= dt;
@@ -2770,7 +3085,7 @@
     if (S.time - uiT > 0.25) { uiT = S.time; refreshStats(); }
     if (!ffwd) requestAnimationFrame(frame);
   }
-  let uiT = 0, gameScan = 1, ffwd = false;
+  let uiT = 0, gameScan = 1, ffwd = false, socScan = 2;
 
   // ---------- input ----------
   let drag = null;
@@ -2936,7 +3251,7 @@
     let clearArmed = 0;
     $('#clear').onclick = () => {
       if (performance.now() - clearArmed > 2000) { clearArmed = performance.now(); $('#clear').textContent = 'Sure?'; setTimeout(() => ($('#clear').textContent = 'Clear room'), 2000); return; }
-      S.clawds.forEach(c => removeClawd(c, true)); S.clawds = []; S.marks = []; S.splats = []; S.plants = []; S.holes = []; S.portals = []; S.cracks = []; S.wallCracks = []; S.selected.clear(); S.floor = []; S.traps = []; S.games = []; S.projs = []; S.weather = null;
+      S.clawds.forEach(c => removeClawd(c, true)); S.clawds = []; S.marks = []; S.splats = []; S.plants = []; S.holes = []; S.portals = []; S.cracks = []; S.wallCracks = []; S.selected.clear(); S.floor = []; S.traps = []; S.games = []; S.projs = []; S.weather = null; S.socials = []; S.tag = null; S.conga = null;
       $('#clear').textContent = 'Clear room'; clearArmed = 0; SFX.play('remove'); refreshTarget();
     };
     $('#sound').onclick = () => { const on = SFX.toggle(); $('#sound').textContent = on ? 'Sound: on' : 'Sound: off'; };

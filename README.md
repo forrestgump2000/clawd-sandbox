@@ -13,6 +13,7 @@ You start in a white room with one Clawd. After that, do whatever you want.
 - **Sports** — bat + baseball = a baseball game (strikes, fouls, hits, home runs). Two rackets play tennis, two sticks play hockey, two pairs of gloves box, and a ball holder plays catch.
 - **Accidental damage** — swings, lasers, explosions, stray balls and hard landings all hurt a bit. Each Clawd has 1,000 HP and heals over time, so it takes *a lot* to knock one out.
 - **1 in 100** Clawds is a **robber** — it sneaks up and steals items, and the victim chases it. Hit it or pick it up and the loot spills out.
+- **Social Clawds** — they chat, high-five, hug, have dance-offs and races, trade and share items, argue (and make up), play tag, and start conga lines. They welcome newcomers, laugh at clumsy hits, check on hurt friends and mourn knockouts.
 - **1 in 500** Clawds is a **rogue** — it bangs on the walls, cracks the screen, and climbs out onto the page. Click it to catch it before it escapes.
 - **1 in 1,000** is a **virus** — it glitches harder and harder, then blows up.
 
