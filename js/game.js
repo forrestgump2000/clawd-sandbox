@@ -2276,7 +2276,7 @@
       burst(p.x, p.fy, 10, ['#d6d6d6', '#e6e6e6'], 120, 6 * p.s, 200, 0.5);
       if (sizeOf(c) > 1.6) S.shake = Math.max(S.shake, 8);
       if (fallDmg) damage(c, fallDmg, 'a hard landing');
-      SFX.play('bonk');
+      SFX.play(fallDmg || c.vh < -900 ? 'thud' : 'land', 0.05);
       if (chance(0.3)) say(c, pick(['ow', 'nailed it', 'ouch', 'I meant to do that']), 1.4);
     } else c.squash = 0.4;
   }
@@ -2527,7 +2527,7 @@
       if (cd(c, 'bang', dt, 0.45, 0.45)) {
         const p = proj(c);
         const x = p.x + c.dir * 7 * p.P, y = p.y - 4 * p.P;
-        S.shake = Math.max(S.shake, 5); SFX.play('bonk');
+        S.shake = Math.max(S.shake, 5); SFX.play('thud');
         burst(x, y, 6, ['#d0d0d0', '#bbb'], 120, 4, 300, 0.4);
         S.wallCracks.push(makeCrack(x, y, 18 * p.s, 4));
         if (chance(0.5)) say(c, pick(ROGUE_LINES.wall), 1);
@@ -2541,7 +2541,7 @@
       if (cd(c, 'tap', dt, 0.6, 0.6)) {
         const p = proj(c);
         S.cracks.push(makeCrack(p.x + rnd(-30, 30), p.y - 5 * p.P + rnd(-20, 20), 70 * p.s, 6));
-        S.shake = Math.max(S.shake, 4); SFX.play('bonk');
+        S.shake = Math.max(S.shake, 4); SFX.play('glass');
       }
       if (r.t <= 0) startEscape(c);
     }
@@ -3364,6 +3364,7 @@
       S.clawds.forEach(c => removeClawd(c, true)); S.clawds = []; S.marks = []; S.splats = []; S.plants = []; S.holes = []; S.portals = []; S.cracks = []; S.wallCracks = []; S.selected.clear(); S.floor = []; S.traps = []; S.games = []; S.projs = []; S.weather = null; S.socials = []; S.tag = null; S.conga = null;
       $('#clear').textContent = 'Clear room'; clearArmed = 0; SFX.play('remove'); refreshTarget();
     };
+    document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button'); if (b && b.id !== 'sound') SFX.play('click', 0.03); }, true);
     $('#sound').onclick = () => { const on = SFX.toggle(); $('#sound').textContent = on ? 'Sound: on' : 'Sound: off'; };
     document.querySelectorAll('[data-mode]').forEach(b => (b.onclick = () => setMode(S.mode === b.dataset.mode ? 'move' : b.dataset.mode)));
     $('#select-all').onclick = () => { S.clawds.forEach(c => S.selected.add(c)); refreshTarget(); };
