@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Clawd Sandbox</title>
+  <meta name="description" content="A white room, one Clawd, and 6,000+ items. Add Clawds, recolor them, give them superpowers, toss them around. Watch out for rogues and viruses.">
+  <meta name="theme-color" content="#EF6A4C">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta property="og:title" content="Clawd Sandbox">
+  <meta property="og:description" content="A white room, one Clawd, and 6,000+ items. Do whatever you want.">
+  <meta property="og:image" content="/thumbnail.png">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="/thumbnail.png">
+  <link rel="stylesheet" href="/css/style.css?v=1">
+</head>
+<body class="panel-open">
+  <header id="topbar">
+    <div class="brand">
+      <img src="/icons/icon-192.png" alt="" width="28" height="28">
+      <span>CLAWD SANDBOX</span>
+    </div>
+    <div class="actions">
+      <button id="add1" class="primary" title="Add a Clawd (A)">+ Clawd</button>
+      <button id="add10">+10</button>
+      <button id="add100">+100</button>
+      <button data-mode="spawn" title="Click the floor to place Clawds">Place</button>
+      <button data-mode="remove" title="Click Clawds to remove them">Remove</button>
+      <button id="remove-sel" title="Remove selected (Delete)">Delete selected</button>
+      <button id="clear">Clear room</button>
+      <button id="sound">Sound: on</button>
+    </div>
+    <button id="panel-toggle" title="Show / hide panel">☰</button>
+  </header>
+
+  <main>
+    <div id="stage">
+      <div class="stats">
+      <span title="Clawds in the room">Clawds <b id="stat-count">1</b></span>
+      <span title="Rogue Clawds seen (1 in 500)">Rogues <b id="stat-rogue">0</b></span>
+      <span title="Virus Clawds seen (1 in 1,000)">Viruses <b id="stat-virus">0</b></span>
+      <span title="Rogues that escaped">Escaped <b id="stat-escaped">0</b></span>
+      </div>
+      <canvas id="room" aria-label="The white room"></canvas>
+      <div id="hint">Drag Clawds to move them · Lift one high and it may pull a parachute · Fling one down and it may fire a jetpack · Arrow keys move the selected Clawds · Shift-click to select several</div>
+    </div>
+
+    <aside id="panel">
+      <div id="target-row">
+        <div id="target">Applying to: ALL</div>
+        <div class="sel-btns"><button id="select-all">Select all</button><button id="select-none">None</button></div>
+      </div>
+      <nav class="tabs">
+        <button class="tab active" data-tab="items">Items</button>
+        <button class="tab" data-tab="powers">Powers</button>
+        <button class="tab" data-tab="colors">Colors</button>
+      </nav>
+
+      <section class="pane active" id="pane-items">
+        <div class="row">
+          <input id="item-search" type="search" placeholder="Search items: pencil, portal, golden…" autocomplete="off">
+        </div>
+        <div class="row"><button id="random-item" class="wide">Random item</button><button id="drop-item" class="wide">Take item away</button></div>
+        <div class="row small"><span><b id="item-count">0</b> items · <span id="item-shown"></span></span></div>
+        <div id="cats"></div>
+        <div id="items"></div>
+        <button id="more-items" class="wide">Show more</button>
+      </section>
+
+      <section class="pane" id="pane-powers">
+        <div class="row small"><span>Toggle superpowers</span><span><button id="powers-random">Random</button><button id="powers-clear">Remove all</button></span></div>
+        <div id="powers"></div>
+      </section>
+
+      <section class="pane" id="pane-colors">
+        <div id="swatches"></div>
+        <div class="row"><label class="custom">Custom <input type="color" id="custom-color" value="#EF6A4C"></label></div>
+        <div class="row"><button id="random-colors" class="wide">Random colors</button></div>
+        <div class="row"><button id="classic-color" class="wide">Back to classic</button></div>
+      </section>
+    </aside>
+  </main>
+  <div id="toasts"></div>
+
+  <script src="/js/audio.js?v=1"></script>
+  <script src="/js/items.js?v=1"></script>
+  <script src="/js/game.js?v=1"></script>
+</body>
+</html>
