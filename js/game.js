@@ -956,7 +956,7 @@
   }
   function updateRobber(c, dt) {
     const r = c.robber;
-    if (!r || c.state === 'held' || c.state === 'air' || c.state === 'chute' || c.state === 'jet' || c.frozen > 0 || c.sleepT > 0) return;
+    if (!r || c.state === 'held' || c.state === 'octo' || c.state === 'air' || c.state === 'chute' || c.state === 'jet' || c.frozen > 0 || c.sleepT > 0) return;
     r.t -= dt;
     if (r.phase === 'prowl') {
       if (chance(dt * 0.25)) say(c, pick(['heh heh heh', '*sneaks*', 'nice items you got there', 'shhh', 'nothing to see here', 'I am just a normal Clawd']), 1.6);
@@ -1681,6 +1681,7 @@
     if (c.kind === 'robber') updateRobber(c, dt);
 
     c.pose = c.item ? (ANIM[c.item.base.anim].pose(c, c.ist) || {}) : null;
+    if (c.octo && c.octo.phase === 'retract') { c.octo.rt -= dt; if (c.octo.rt <= 0) c.octo = null; }
     if (c.state === 'held') return;
     if (c.carriedBy) {
       const k = c.carriedBy;
@@ -1714,6 +1715,8 @@
       c.vh = lerp(c.vh, -75, Math.min(1, dt * 4));
       c.vu = lerp(c.vu, sin(c.t * 1.3) * 0.04, dt);
       c.rot = sin(c.t * 2.2) * 0.12;
+    } else if (c.state === 'octo') {
+      updateOcto(c, dt);
     } else if (c.state === 'air' || c.state === 'carried') {
       if (c.state === 'carried') c.state = 'air';
       if (c.rocketT > 0) {
@@ -1738,6 +1741,10 @@
     if (c.state === 'air' || c.state === 'chute' || c.state === 'jet') {
       c.h += c.vh * dt;
       c.u += c.vu * dt;
+      if (c.state === 'air' && !c.octo && Math.abs(c.vu) > 0.45) {
+        const side = c.vu < 0 ? -1 : 1, gap = side < 0 ? c.u : 1 - c.u;
+        if (gap < Math.abs(c.vu) * 0.16 + 0.03) startOcto(c, side);
+      }
       const hm = hMax(c);
       if (c.h > hm) { c.h = hm; if (c.vh > 0) c.vh = -c.vh * 0.2; }
       if (c.h <= 0 && c.vh <= 0) land(c);
@@ -1764,6 +1771,68 @@
     }
   }
 
+  // ---- octopus arms: thrown hard at a side wall, a Clawd grabs it instead of crashing ----
+  function startOcto(c, side) {
+    c.state = 'octo';
+    c.octo = { side, t: 0, phase: 'hang', hang: rnd(0.8, 1.5), seed: rnd(10), grabbed: false };
+    c.vh = 0; c.spin = 0; c.chuteDelay = -1;
+    c.dir = -side;
+    if (chance(0.5)) say(c, pick(['OCTO MODE', 'not today, wall', 'tentacles!', 'nope nope nope', 'safe!', 'blub']), 1.4);
+    SFX.play('whoosh');
+  }
+  function updateOcto(c, dt) {
+    const o = c.octo;
+    if (!o) { c.state = 'air'; return; }
+    o.t += dt;
+    const stopU = o.side < 0 ? 0.035 : 0.965;
+    c.vu = lerp(c.vu, 0, Math.min(1, dt * 10));
+    c.u += c.vu * dt;
+    if ((c.u - stopU) * o.side > 0) { c.u = stopU; c.vu = 0; }
+    if (o.t > 0.25) c.u = lerp(c.u, stopU - o.side * 0.02, Math.min(1, dt * 2));
+    c.vh = 0;
+    c.h = Math.max(0, c.h + sin(o.t * 5) * 6 * dt);
+    c.rot = lerp(c.rot, 0, Math.min(1, dt * 8));
+    if (o.t < 0.2) c.squash = Math.max(c.squash, 0.5);
+    if (!o.grabbed && o.t > 0.1) {
+      o.grabbed = true;
+      const p = proj(c), wx = o.side < 0 ? edgeL(p.fy) : edgeR(p.fy);
+      burst(wx, p.y - 5 * p.P, 8, ['#FFD9CF', '#ffffff'], 90, 3, 100, 0.35);
+      SFX.play('pop');
+    }
+    if (o.t > o.hang) {
+      o.phase = 'retract'; o.rt = 0.3;
+      c.state = 'air';
+      c.vu = -o.side * rnd(0.2, 0.4); c.vh = rnd(200, 420);
+      if (c.h > 140 && chance(0.4)) c.chuteDelay = rnd(0.3, 0.6);
+    }
+  }
+  function drawOctoArms(g, c, p, alpha) {
+    const o = c.octo; if (!o) return;
+    const P = p.P;
+    const k = o.phase === 'retract' ? Math.max(0, o.rt / 0.3) : Math.min(1, o.t / 0.1);
+    if (k <= 0) return;
+    const wallX = o.side < 0 ? edgeL(p.fy) : edgeR(p.fy);
+    const col = bodyColor(c);
+    g.save(); g.globalAlpha = alpha;
+    const ax = p.x + o.side * 4 * P;
+    for (let i = 0; i < 4; i++) {
+      const ay = p.y - (6.8 - i * 1.4) * P;
+      const ey = ay + (i - 1.5) * 2.2 * P + sin(S.time * 3 + i) * 0.6 * P;
+      const ex = lerp(ax, wallX - o.side * 0.4 * P, k);
+      const len = Math.abs(ex - ax), n = Math.max(3, Math.ceil(len / (P * 0.7)));
+      const wig = o.phase === 'hang' && o.t > 0.15 ? 1 : 0.4;
+      for (let s2 = 0; s2 <= n; s2++) {
+        const t = s2 / n;
+        const x = lerp(ax, ex, t);
+        const y = lerp(ay, ey, t) + sin(t * PI * 2.5 + S.time * 9 + i * 1.7 + o.seed) * P * 0.9 * wig * sin(t * PI);
+        const sz = lerp(1.25, 0.6, t) * P;
+        g.fillStyle = col; g.fillRect(Math.round(x - sz / 2), Math.round(y - sz / 2), Math.ceil(sz), Math.ceil(sz));
+        if (s2 % 3 === 1 && t < 0.95) { g.fillStyle = 'rgba(255,230,220,0.9)'; const q = sz * 0.38; g.fillRect(Math.round(x - q / 2), Math.round(y + sz * 0.1), Math.ceil(q), Math.ceil(q)); }
+      }
+      if (k >= 1) { g.fillStyle = col; g.fillRect(Math.round(ex - (o.side < 0 ? 0.2 : 0.8) * P), Math.round(ey - 0.9 * P), Math.ceil(P), Math.ceil(1.8 * P)); }
+    }
+    g.restore();
+  }
   function deployChute(c) {
     c.state = 'chute'; c.chuteDelay = -1; c.spin = 0;
     c.chuteColor = pick(['#E84A5F', '#2D9CDB', '#F2C94C', '#6FCF97', '#9B51E0', '#F2994A', '#FF6FB5']);
@@ -2267,6 +2336,8 @@
       g.globalAlpha = 1;
     }
 
+    if (c.octo) drawOctoArms(g, c, p, alpha);
+
     // pet & ride props under the clawd
     const item = c.item, pose = c.pose || {};
     if (item && item.base.anim === 'pet') {
@@ -2745,7 +2816,7 @@
       drag.moved = true;
       const c = drag.c;
       if (c.dying > 0) { drag = null; return; }
-      c.state = 'held'; c.carriedBy = null; c.tkH = null; c.target = null; c.rot = 0; c.chuteDelay = -1; c.sleepT = 0;
+      c.state = 'held'; c.carriedBy = null; c.tkH = null; c.target = null; c.rot = 0; c.chuteDelay = -1; c.sleepT = 0; c.octo = null;
       if (c.kind === 'robber' && c.loot.length) spillLoot(c, 'BUSTED!');
       if (chance(0.4)) say(c, pick(['whoa!', 'hey!', 'where are we going', 'wheee', 'put me down!']), 1.2);
       cv.style.cursor = 'grabbing';

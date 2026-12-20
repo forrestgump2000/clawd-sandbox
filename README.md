@@ -7,7 +7,7 @@ You start in a white room with one Clawd. After that, do whatever you want.
 - **Add / remove Clawds** — `+ Clawd`, `+10`, `+100`, *Place* mode, *Remove* mode, or `Delete`.
 - **Recolor** them — 20 swatches, a custom picker, random, or back to classic.
 - **22 superpowers** — flight, laser eyes, telekinesis, super strength, teleport, anti-gravity, multiply…
-- **Move them** — drag them anywhere. Lift one high and it'll *sometimes* pull a parachute. Fling one down and it'll *sometimes* fire up a jetpack. Arrow keys work too.
+- **Move them** — drag them anywhere. Lift one high and it'll *sometimes* pull a parachute. Fling one down and it'll *sometimes* fire up a jetpack. Arrow keys work too. Fling one hard at a side wall and it shoots out octopus arms to catch itself.
 - **11,830 items** — 455 different pixel items × 26 variants (Golden, Haunted, Cosmic, Tiny, Giant, Glitched…), including a whole Sports category. Every one has an animation: pencils scribble, portals teleport, bombs explode, boomerangs come back, banana peels trip people, black holes suck everyone in.
 - **Items drop into the room** — click an item and it falls onto the floor. Whoever grabs it first, has it (select Clawds first to drop one next to each of them). Drag floor items onto a Clawd to hand them over.
 - **Sports** — bat + baseball = a baseball game (strikes, fouls, hits, home runs). Two rackets play tennis, two sticks play hockey, two pairs of gloves box, and a ball holder plays catch.
