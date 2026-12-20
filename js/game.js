@@ -110,7 +110,7 @@
       state: 'idle', st: rnd(0.3, 2), target: null, walkT: 0, blinkT: rnd(1, 5), blink: 0, speech: null,
       charred: 0, frozen: 0, invisT: 0, boostT: 0, shieldT: 0, kind: 'normal', t: 0, squash: 0, bob: 0, cd: {},
       trail: [], hist: [], rot: 0, spin: 0, dance: 0, flyH: rnd(60, 200), portalCd: 0, chuteDelay: -1, pose: null, dead: false,
-      hp: MAX_HP, maxHp: MAX_HP, hpShow: 0, lastHit: -99, sleepT: 0, dying: 0, loot: [], game: null, seek: null, chase: null, gameCd: 0, soc: null, spose: null, socCd: 0, conga: null,
+      hp: MAX_HP, maxHp: MAX_HP, hpShow: 0, lastHit: -99, sleepT: 0, dying: 0, loot: [], game: null, seek: null, chase: null, gameCd: 0, soc: null, spose: null, socCd: 0, conga: null, on: null, stackT: 0, grumpyT: 0,
     };
     return Object.assign(c, o);
   }
@@ -960,7 +960,7 @@
   }
   function updateRobber(c, dt) {
     const r = c.robber;
-    if (!r || c.state === 'held' || c.state === 'octo' || c.state === 'air' || c.state === 'chute' || c.state === 'jet' || c.frozen > 0 || c.sleepT > 0) return;
+    if (!r || c.state === 'held' || c.state === 'octo' || c.state === 'stacked' || c.state === 'air' || c.state === 'chute' || c.state === 'jet' || c.frozen > 0 || c.sleepT > 0) return;
     r.t -= dt;
     if (r.phase === 'prowl') {
       if (chance(dt * 0.25)) say(c, pick(['heh heh heh', '*sneaks*', 'nice items you got there', 'shhh', 'nothing to see here', 'I am just a normal Clawd']), 1.6);
@@ -1057,7 +1057,7 @@
   const ROLE = c => (c.item && c.item.base.sport) || '';
   function findGames() {
     if (S.games.length >= 25) return;
-    const free = S.clawds.filter(c => !c.dead && c.dying <= 0 && !c.game && !c.soc && !c.conga && c.gameCd <= S.time && c.state !== 'held' && c.kind !== 'robber' && c.kind !== 'virus' && c.sleepT <= 0);
+    const free = S.clawds.filter(c => !c.dead && c.dying <= 0 && !c.game && !c.soc && !c.conga && !c.on && !carrying(c) && c.gameCd <= S.time && c.state !== 'held' && c.kind !== 'robber' && c.kind !== 'virus' && c.sleepT <= 0);
     const by = {};
     for (const c of free) { const r = ROLE(c); if (r) (by[r] = by[r] || []).push(c); }
     const pairUp = (A, B, type, maxD = 0.9) => {
@@ -1919,6 +1919,103 @@
     for (const w of onlookers(c, 0.4, 4)) { say(w, pick(['NOOO', 'not like this', 'rest easy, buddy', ':(', 'they took a LOT']), 2); w.dir = c.u > w.u ? 1 : -1; w.socCd = S.time + 6; }
   }
 
+  // =====================================================================
+  // Stacking: drop a Clawd on another one's head. Nobody enjoys it.
+  // =====================================================================
+  const HEAD = c => c.h + 58 * sizeOf(c);
+  function stackLevel(c) { let n = 0; while (c.on && n < 50) { c = c.on; n++; } return n; }
+  function stackBase(c) { let n = 0; while (c.on && n < 50) { c = c.on; n++; } return c; }
+  function carrying(o) { const t = o.topper; return t && t.on === o && t.state === 'stacked' && !t.dead ? t : null; }
+  function towerAbove(o) { const out = []; let c = carrying(o); while (c && out.length < 50) { out.push(c); c = carrying(c); } return out; }
+  function findPerch(c, prevH) {
+    let best = null, bh = -1;
+    for (const o of S.clawds) {
+      if (o === c || o.dead || o.dying > 0 || o.state === 'held' || o.kind === 'virus' || carrying(o)) continue;
+      if (Math.abs(o.z - c.z) > 0.045) continue;
+      const w = 0.028 * Math.max(sizeOf(o), sizeOf(c));
+      if (Math.abs(o.u - c.u) > w) continue;
+      let b = o, loop = false; for (let i = 0; i < 50 && b; i++) { if (b === c) { loop = true; break; } b = b.on; }
+      if (loop) continue;
+      const top = HEAD(o);
+      if (prevH >= top - 22 && c.h <= top + 2 && top > bh) { best = o; bh = top; }
+    }
+    return best;
+  }
+  const TOP_LINES = ['get me DOWN', 'I am not a hat', 'this is undignified', 'why', 'heights!!', 'I did not agree to this', 'put me back', 'excuse me??', 'not cool'];
+  const BASE_LINES = ['get OFF me', 'you are heavy', 'my back!', 'I am not furniture', 'oof', 'seriously?', 'hey!!', 'ow, my head'];
+  const TOWER_LINES = ['this is a bad idea', 'who is building this', 'it is wobbling', 'I can see the ceiling', 'nobody sneeze'];
+  function stackOn(c, o) {
+    c.on = o; o.topper = c; c.state = 'stacked';
+    c.h = HEAD(o); c.vh = 0; c.vu = 0; c.rot = 0; c.spin = 0; c.chuteDelay = -1; c.octo = null;
+    c.u = o.u; c.z = o.z; c.stackT = 0; c.leaveAt = rnd(3, 7); c.target = null;
+    c.squash = 0.6; o.squash = 0.8;
+    if (c.soc) endSocial(c.soc); if (o.soc) endSocial(o.soc);
+    if (c.game) endGame(c.game);
+    if (c.ist) c.ist.using = false;
+    c.grumpyT = 99; o.grumpyT = 4;
+    const lvl = stackLevel(c);
+    const base = stackBase(c);
+    if (lvl >= 3 && chance(0.6)) say(pick([base, c]), pick(TOWER_LINES), 1.8);
+    else { say(c, pick(TOP_LINES), 1.6); if (o.kind === 'normal' || o.kind === 'robber') say(o, pick(BASE_LINES), 1.6); }
+    if (o.kind === 'robber' && o.loot.length && chance(0.5)) spillLoot(o, 'my loot!');
+    const p = proj(c); burst(p.x, p.fy - (HEAD(o)) * p.ds, 6, ['#ffffff', '#dddddd'], 80, 3, 150, 0.3);
+    SFX.play('bonk');
+  }
+  function hopOff(c, vh = rnd(300, 450), msg) {
+    c.on = null; c.state = 'air'; c.vh = vh; c.vu = pick([-1, 1]) * rnd(0.12, 0.3); c.spin = c.vu * 4; c.grumpyT = 2;
+    if (msg) say(c, msg, 1.2);
+  }
+  function updateStacked(c, dt) {
+    const o = c.on;
+    if (!o || o.dead || o.dying > 0 || o.state === 'held' || o.state === 'octo') {
+      c.on = null; c.state = 'air'; c.vh = 0; c.vu = rnd(-0.1, 0.1);
+      if (chance(0.6)) say(c, pick(['WHOA', 'AAA', 'hey!!', 'no floor!']), 1); return;
+    }
+    if (o.state === 'air' || o.state === 'jet' || o.state === 'chute') {
+      c.on = null; c.state = 'air'; c.vh = Math.max(o.vh, 0) + 150; c.vu = o.vu + rnd(-0.1, 0.1); c.spin = rnd(-5, 5);
+      say(c, pick(['WHOA', 'bye!', 'nope']), 1); return;
+    }
+    const lvl = stackLevel(c);
+    c.stackT += dt; c.grumpyT = Math.max(c.grumpyT, 0.5); o.grumpyT = Math.max(o.grumpyT, 0.5);
+    c.u = o.u; c.z = o.z; c.h = HEAD(o); c.vh = 0; c.vu = 0;
+    c.dir = o.dir;
+    // the higher it goes, the more it wobbles
+    c.rot = sin(S.time * (3 + lvl) + lvl) * 0.03 * lvl + sin(c.stackT * 20) * 0.02;
+    c.bob = 0;
+    // complaints
+    if (chance(dt * 0.35) && !c.speech) say(c, pick(lvl >= 3 ? TOP_LINES.concat(TOWER_LINES) : TOP_LINES), 1.4);
+    if (lvl === 1 && chance(dt * 0.3) && !o.speech && o.kind !== 'virus') say(o, pick(BASE_LINES), 1.4);
+    if (chance(dt * 0.7)) { const p = proj(c); addP({ kind: 'txt', text: pick(['!!', '#', '>:(']), x: p.x + rnd(3, 6) * p.P * pick([-1, 1]), y: p.y - 9 * p.P, vx: 0, vy: -40, size: 12, color: '#E84A5F', life: 0.7 }); }
+    // the base slows down and sometimes shakes everyone off
+    if (lvl === 1) {
+      const load = 1 + towerAbove(c).length;
+      if (o.state === 'walk') o.walkT -= dt * 0.4;
+      o.squash = Math.max(o.squash, 0.15 + Math.min(0.4, load * 0.08));
+      if (c.stackT > 3 && chance(dt * 0.08) && o.kind !== 'virus' && o.state !== 'stacked') {
+        say(o, pick(['ENOUGH', 'shake it off!', 'GET. OFF.']), 1.3);
+        o.squash = 0.9; S.shake = Math.max(S.shake, 2);
+        hopOff(c, rnd(380, 520), pick(['whoa!', 'rude', 'fine!']));
+        return;
+      }
+    }
+    // tall towers topple
+    if (lvl >= 3 && !carrying(c) && c.stackT > 1.5 && chance(dt * 0.06 * (lvl - 2))) { topple(stackBase(c)); return; }
+    // the top one gives up and jumps down
+    if (!carrying(c) && c.stackT > c.leaveAt) hopOff(c, rnd(300, 450), pick(['I am outta here', 'never again', 'bye', 'hmph']));
+  }
+  function topple(base) {
+    const tower = towerAbove(base); if (!tower.length) return;
+    const side = pick([-1, 1]);
+    const p = proj(base); text(p.x, p.y - 12 * p.P - tower.length * 6 * p.P, pick(['TIMBER!', 'TOWER DOWN', 'oh no oh no']), '#E84A5F', 16, 1.6);
+    tower.forEach((c, i) => {
+      c.on = null; c.state = 'air'; c.vh = rnd(100, 250); c.vu = side * (0.1 + i * 0.07) + rnd(-0.04, 0.04); c.spin = side * rnd(3, 8);
+      c.grumpyT = 3; if (chance(0.5)) say(c, pick(['AAAA', 'WHY', 'nooo', 'told you']), 1.2);
+      damage(c, rnd(4, 10) + i * 3, 'a toppling Clawd tower');
+    });
+    base.grumpyT = 3; say(base, pick(['finally', 'my back...', 'good riddance']), 1.5);
+    S.shake = Math.max(S.shake, 4); SFX.play('boom');
+  }
+
   function plant(u, z, item) {
     if (!item) return;
     if (S.plants.length > 200) S.plants.shift();
@@ -1991,6 +2088,8 @@
     if (c.kind === 'robber') updateRobber(c, dt);
 
     c.pose = c.item ? (ANIM[c.item.base.anim].pose(c, c.ist) || {}) : null;
+    if (c.on && c.state !== 'stacked') c.on = null;
+    if (c.grumpyT > 0) c.grumpyT -= dt;
     if (c.octo && c.octo.phase === 'retract') { c.octo.rt -= dt; if (c.octo.rt <= 0) c.octo = null; }
     if (c.state === 'held') return;
     if (c.carriedBy) {
@@ -2000,7 +2099,7 @@
     }
 
     updatePowers(c, dt);
-    if (c.item && c.frozen <= 0 && !c.game && !c.soc && !c.conga && c.sleepT <= 0) updateItem(c, dt);
+    if (c.item && c.frozen <= 0 && !c.game && !c.soc && !c.conga && c.sleepT <= 0 && c.state !== 'stacked') updateItem(c, dt);
     if (c.sleepT > 0) {
       c.sleepT -= dt; if (c.state === 'walk' || c.state === 'use') c.state = 'idle'; c.st = 1;
       if (chance(dt * 1.5)) { const p = proj(c); addP({ kind: 'txt', text: 'z', x: p.x, y: p.y - 4 * p.P, vx: 20, vy: -30, size: rnd(12, 18), color: '#9B51E0', life: 1.4, wave: true }); }
@@ -2025,6 +2124,8 @@
       c.vh = lerp(c.vh, -75, Math.min(1, dt * 4));
       c.vu = lerp(c.vu, sin(c.t * 1.3) * 0.04, dt);
       c.rot = sin(c.t * 2.2) * 0.12;
+    } else if (c.state === 'stacked') {
+      updateStacked(c, dt);
     } else if (c.state === 'octo') {
       updateOcto(c, dt);
     } else if (c.state === 'air' || c.state === 'carried') {
@@ -2049,6 +2150,7 @@
     }
 
     if (c.state === 'air' || c.state === 'chute' || c.state === 'jet') {
+      const prevH = c.h;
       c.h += c.vh * dt;
       c.u += c.vu * dt;
       if (c.state === 'air' && !c.octo && Math.abs(c.vu) > 0.45) {
@@ -2057,7 +2159,11 @@
       }
       const hm = hMax(c);
       if (c.h > hm) { c.h = hm; if (c.vh > 0) c.vh = -c.vh * 0.2; }
-      if (c.h <= 0 && c.vh <= 0) land(c);
+      if (c.vh <= 0 && c.state !== 'jet' && c.h < prevH + 1) {
+        const base = findPerch(c, prevH);
+        if (base) stackOn(c, base);
+      }
+      if (c.state !== 'stacked' && c.h <= 0 && c.vh <= 0) land(c);
     }
     if (c.u < 0.01) { c.u = 0.01; c.vu = Math.abs(c.vu) * 0.5; }
     if (c.u > 0.99) { c.u = 0.99; c.vu = -Math.abs(c.vu) * 0.5; }
@@ -2620,6 +2726,10 @@
       const eye = o.eyeColor || '#1a1a1a';
       if (o.blink) { rect(3, 1.6 + bob, 1, 0.35, eye); rect(8, 1.6 + bob, 1, 0.35, eye); }
       else { rect(3, 1 + bob, 1, 1, eye); rect(8, 1 + bob, 1, 1, eye); }
+      if (o.angry) {
+        rect(2.5, 0.1 + bob, 0.7, 0.4, eye); rect(3.2, 0.35 + bob, 0.7, 0.4, eye);
+        rect(8.8, 0.1 + bob, 0.7, 0.4, eye); rect(8.1, 0.35 + bob, 0.7, 0.4, eye);
+      }
     }
   }
 
@@ -2728,7 +2838,7 @@
 
     const bob = (c.bob || 0) + (pose.bob || 0) + (sp && sp.bob || 0);
     const col = bodyColor(c);
-    const spriteOpts = { color: col, legFrame, armUp: armOther, armUpHand: armHand, dir: c.dir, blink: c.blink > 0 || c.sleepT > 0 || !!pose.lie, mask: c.kind === 'rogue', robber: c.kind === 'robber', dead: c.dying > 0, eyeColor, bob };
+    const spriteOpts = { color: col, legFrame, armUp: armOther, armUpHand: armHand, dir: c.dir, blink: c.blink > 0 || c.sleepT > 0 || !!pose.lie, mask: c.kind === 'rogue', robber: c.kind === 'robber', dead: c.dying > 0, angry: c.grumpyT > 0, eyeColor, bob };
 
     if (c.kind === 'virus') {
       const k = c.virus.age / c.virus.life;
@@ -3046,7 +3156,7 @@
 
     // depth-sorted things
     const list = [];
-    for (const c of S.clawds) list.push({ z: c.z, c });
+    for (const c of S.clawds) list.push({ z: c.z + stackLevel(c) * 1e-4, c });
     for (const pt of S.portals) list.push({ z: pt.z - 0.001, pt });
     for (const pl of S.plants) list.push({ z: pl.z - 0.0005, pl });
     for (const f of S.floor) list.push({ z: f.z + 0.0005, f });
@@ -3093,7 +3203,7 @@
     let best = null, bz = -1;
     for (const c of S.clawds) {
       if (c.bx == null) continue;
-      if (x >= c.bx && x <= c.bx + c.bw && y >= c.by && y <= c.by + c.bh && c.z > bz) { best = c; bz = c.z; }
+      const kz = c.z + stackLevel(c) * 1e-4; if (x >= c.bx && x <= c.bx + c.bw && y >= c.by && y <= c.by + c.bh && kz > bz) { best = c; bz = kz; }
     }
     return best;
   }
