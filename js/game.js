@@ -33,9 +33,9 @@
   // ---------- state ----------
   const S = {
     clawds: [], parts: [], fx: [], marks: [], splats: [], plants: [], holes: [], portals: [], projs: [], cracks: [], wallCracks: [],
-    floor: [], traps: [], games: [], weather: null, nextFid: 1, furn: [], nextFurn: 1, socials: [], tag: null, conga: null,
+    floor: [], traps: [], games: [], weather: null, nextFid: 1, furn: [], nextFurn: 1, ffSquad: null, ffWanted: [], socials: [], tag: null, conga: null,
     selected: new Set(), mode: 'move', time: 0, shake: 0, flash: 0, flashColor: '#fff', glitchT: 0, nextId: 1,
-    stats: { spawned: 0, rogue: 0, virus: 0, escaped: 0, exploded: 0, robber: 0, fallen: 0, couples: 0, babies: 0, ultra: 0 }, escapees: [],
+    stats: { spawned: 0, rogue: 0, virus: 0, escaped: 0, exploded: 0, robber: 0, fallen: 0, couples: 0, babies: 0, ultra: 0, abducted: 0 }, escapees: [],
   };
 
   // ---------- room geometry ----------
@@ -847,6 +847,7 @@
     if (o.shieldT > 0 || o.powers.has('shield')) return;
     amt = Math.max(1, Math.round(amt * rnd(0.8, 1.2)));
     o.hp -= amt; o.hpShow = 3; o.lastHit = S.time;
+    if (ACTOR && ACTOR !== o && isFireHarm(ACTOR, why)) smokeReport(ACTOR, o, why);
     if (o.hp > 0) reactHit(o, amt);
     const p = proj(o);
     addP({ kind: 'txt', text: '-' + amt, x: p.x + rnd(-10, 10), y: p.y - 9 * p.P, vx: rnd(-15, 15), vy: -70, size: 12 + Math.min(10, amt / 12), color: '#E84A5F', life: 0.9 });
@@ -2360,6 +2361,13 @@
   function drawFurnFx(g, f) {
     const b = f.base, t = S.time, on = f.on || f.busy > 0, pal = FURN.palette(f.item.style);
     const R2 = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+    if (b.alarm) {
+      const [x, y] = b.alarm, ring = f.alarmT > 0;
+      if (f.blinkT > 0) f.blinkT -= 1 / 60;
+      const lit = ring ? Math.floor(t * 8) % 2 === 0 : (f.blinkT > 0 || Math.floor(t * 1.2) % 4 === 0);
+      R2(x, y, 2, 2, ring ? (lit ? '#FF2D2D' : '#7a1010') : (lit ? '#2EBD6B' : '#1d5e37'));
+      if (ring && lit) { g.save(); g.globalAlpha = 0.35; R2(x - 3, y - 3, 8, 8, '#FF2D2D'); g.restore(); }
+    }
     if (b.screen && on) {
       const [x, y, w, h] = b.screen;
       if (b.staticTv && f.busy <= 0) { for (let i = 0; i < 40; i++) R2(x + Math.random() * (w - 1), y + Math.random() * (h - 1), 1, 1, pick(['#ffffff', '#9AA0A6', '#3a3a3a'])); }
@@ -2570,6 +2578,7 @@
     whiteboard: { mode: 'wall', dur: [4, 8], snd: 'scribble', lines: ['the plan:', 'step 1: snacks', 'trust me, this works', 'and then... profit'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 0.15, 0.3)) { const [x, y, w, h] = f.base.board; const lx = x + 2 + rnd(w - 4), ly = y + 2 + rnd(h - 4); f.marks.push([lx, ly, clamp(lx + rnd(-6, 6), x + 1, x + w - 1), clamp(ly + rnd(-2, 2), y + 1, y + h - 1), pick(['#4A7BF7', '#E84A5F', '#2B2B2B', '#2EBD6B'])]); if (f.marks.length > 160) f.marks.shift(); if (chance(0.2)) sfx('scribble', c, 0.3, 0.4); } } },
     disco: { mode: 'under', dur: [5, 10], lines: ['disco!', 'stayin\' alive... I mean, staying here', 'shiny!'], tick(c) { c.dance = 1; } },
     fan: { mode: 'under', dur: [3, 6], lines: ['nice breeze', 'ahh, wind', 'so fresh'] },
+    smoke: { mode: 'under', dur: [2, 4], lines: ['is it... watching me?', 'beep?', 'safety first', 'test test'], tick(c, f, s, dt) { if (tickEvery(s, 'k', dt, 1.5, 2.5)) { sfx('beep', c, 0.3, 0.3); f.blinkT = 0.3; } } },
     mobile: { mode: 'under', dur: [3, 6], lines: ['so pretty', 'stars!', 'spin, spin'], tick(c, f) { f.rotV += 0.02; } },
     pinata: { mode: 'under', dur: [8, 14], lines: ['candy!', 'hit it!', 'whack!'], tick(c, f, s, dt) {
       s.jh = Math.max(0, (s.jh || 0) - dt * 2.5);
@@ -2923,6 +2932,180 @@
     if (S.ultraAgent === A) S.ultraAgent = null;
   }
 
+  // =====================================================================
+  // Smoke alarm + Clawd firefighter squad
+  // =====================================================================
+  let ACTOR = null; // the Clawd whose item/power/projectile is currently acting
+  const FIRE_RX = /fire|flam|torch|candle|tiki|lava|dynamite|bomb|explo|laser|lightning|burn|lighter|dragon|magma|blaze|inferno|sparkler|grill|volcano|meteor|phoenix|match/i;
+  function isFireHarm(a, why) {
+    if (FIRE_RX.test(why || '')) return true;
+    const it = a.item;
+    if (it && (it.mod.fx === 'fire' || FIRE_RX.test(it.name))) return true;
+    return a.powers.has('fire');
+  }
+  const alarms = () => S.furn.filter(f => f.base.use === 'smoke');
+  function smokeReport(culprit, victim, why) {
+    if (!culprit || culprit.dead || culprit.dying > 0 || culprit === victim) return;
+    if (culprit.kind === 'firefighter' || culprit.kind === 'ultravirus') return;
+    const al = alarms();
+    if (!al.length) return;
+    const sq = S.ffSquad;
+    if (sq && sq.culprit === culprit) return;
+    if (sq) { if (!S.ffWanted.includes(culprit)) S.ffWanted.push(culprit); return; }
+    const f = al.reduce((b, x) => Math.abs(x.u - culprit.u) + Math.abs(x.z - culprit.z) < Math.abs(b.u - culprit.u) + Math.abs(b.z - culprit.z) ? x : b);
+    S.ffSquad = { f, culprit, members: [], phase: 'alarm', t: 0, chaseT: 0 };
+    f.alarmT = 3.5;
+    SFX.play('alarm');
+    const what = culprit.item ? 'a ' + culprit.item.name : (why || 'fire').replace(/^an? /, 'a ');
+    toast(`🚨 SMOKE ALARM! A Clawd got hurt by ${what}. Calling the Clawd Fire Squad...`, 4000);
+    const q = furnScreen(f);
+    text(q.x, q.y + 8, 'BEEP BEEP BEEP', '#E84A5F', 16, 1.4);
+    say(culprit, pick(['uh oh', 'it was an accident!', 'wasn\'t me', 'oh no. the alarm.', '...I can explain']), 1.8);
+  }
+  const poleH = f => Math.max(60, (footY(f.z) - furnScreen(f).y) / depthScale(f.z));
+  function spawnFirefighter(sq, i) {
+    const f = sq.f;
+    const [c] = spawn(1, { kind: 'firefighter', noRoll: true, silent: true });
+    if (!c) return;
+    c.kind = 'firefighter';
+    c.u = clamp(f.u, 0.02, 0.98); c.z = f.z; c.h = poleH(f); c.vh = 0; c.vu = 0; c.state = 'ff';
+    c.ffPole = 'down'; c.ffGoal = null; c.ffRole = ['chief', 'hose', 'axe'][i] || 'axe';
+    c.dir = i % 2 ? -1 : 1; c.chuteDelay = -1;
+    c.maxHp = c.hp = 400;
+    sq.members.push(c);
+    sfx('whoosh', c, 0.05);
+    if (i === 0) say(c, pick(['FIRE SQUAD!', 'nobody move!', 'who did this?', 'Clawd Fire Department!']), 1.8);
+  }
+  function updateFireSquad(dt) {
+    for (const f of S.furn) if (f.alarmT > 0) {
+      f.alarmT -= dt;
+      if (tickEvery(f, 'beep', dt, 0.45, 0.45)) { SFX.play('beep', 0, 0.6); const q = furnScreen(f); text(q.x + rnd(-20, 20), q.y + 6, 'BEEP', '#E84A5F', 13, 0.7); }
+    }
+    const sq = S.ffSquad;
+    if (!sq) { if (S.ffWanted.length) { const c = S.ffWanted.shift(); if (!c.dead) smokeReport(c, null, 'fire'); } return; }
+    sq.t += dt;
+    sq.members = sq.members.filter(m => !m.dead && m.dying <= 0);
+    const cul = sq.culprit, gone = !cul || cul.dead || cul.dying > 0;
+    if (!S.furn.includes(sq.f)) { // alarm removed: the squad leaves through the floor
+      for (const m of sq.members) { const p = proj(m); poof(p.x, p.y - 20 * p.s, p.s, '#E84A5F'); removeClawd(m, true); }
+      if (cul && cul.carriedBy && cul.carriedBy.kind === 'firefighter') { cul.carriedBy = null; cul.state = 'air'; }
+      S.ffSquad = null; return;
+    }
+    if (sq.phase === 'alarm') {
+      if (sq.t > 1.2) { sq.phase = 'descend'; sq.t = 0; sq.n = 0; }
+    } else if (sq.phase === 'descend') {
+      if (sq.n < 3 && sq.t > sq.n * 0.35) spawnFirefighter(sq, sq.n++);
+      if (sq.n >= 3 && sq.members.every(m => !m.ffPole)) { sq.phase = 'chase'; sq.t = 0; }
+    } else if (sq.phase === 'chase') {
+      if (gone || sq.t > 25 || !sq.members.length) { ffReturn(sq, gone ? 'suspect is gone. heading back' : 'they got away... this time'); return; }
+      if (cul.state === 'held') { for (const m of sq.members) { m.ffGoal = null; if (chance(dt * 0.6)) say(m, pick(['hey, hand them over!', 'put the suspect down', 'obstruction!']), 1.2); } return; }
+      if (chance(dt * 0.7) && !cul.speech) say(cul, pick(['I\'m innocent!', 'run!!', 'not the fire squad', 'it was the torch\'s idea']), 1.2);
+      sq.members.forEach((m, i) => {
+        if (m.state !== 'ff' || m.ffPole) return;
+        if (m.ffRole === 'hose') {
+          const side = m.u < cul.u ? -1 : 1;
+          m.ffGoal = { u: clamp(cul.u + side * 0.13, 0.02, 0.98), z: cul.z };
+          m.ffSpray = Math.hypot(m.u - m.ffGoal.u, (m.z - m.ffGoal.z) * 0.6) < 0.04;
+          if (m.ffSpray) { m.dir = cul.u > m.u ? 1 : -1; for (const o of S.clawds) if (o.charred > 0 && Math.abs(o.u - cul.u) < 0.25 && Math.abs(o.z - cul.z) < 0.25) o.charred = 0; }
+        } else {
+          const off = m.ffRole === 'axe' ? (m.u < cul.u ? -0.04 : 0.04) : 0;
+          m.ffGoal = { u: clamp(cul.u + off, 0.02, 0.98), z: cul.z };
+        }
+      });
+      const chief = sq.members.find(m => m.ffRole === 'chief') || sq.members[0];
+      if (chief && !chief.ffPole && chief.state === 'ff' && Math.abs(chief.u - cul.u) < 0.035 && Math.abs(chief.z - cul.z) < 0.05 && cul.h < 40) {
+        if (cul.item) { const p = proj(cul); text(p.x, p.y - 12 * p.P, 'CONFISCATED', '#E84A5F', 14, 1.4); cul.item = null; cul.ist = null; }
+        if (cul.carrying) { cul.carrying.carriedBy = null; cul.carrying.state = 'air'; cul.carrying = null; }
+        cul.carriedBy = chief; chief.carrying = cul; cul.stackT = 0;
+        sfx('grab', chief); say(chief, pick(['GOTCHA', 'you\'re coming with us', 'fire safety violation!', 'no more playing with fire']), 1.8);
+        say(cul, pick(['NOOOO', 'I want a lawyer', 'it was ONE fire!', 'put me down!']), 2);
+        ffReturn(sq);
+      }
+    } else if (sq.phase === 'return') {
+      if (sq.culprit && sq.culprit.carriedBy && sq.culprit.carriedBy.dead) sq.culprit = null;
+      let all = true;
+      for (const m of sq.members) {
+        if (m.state !== 'ff') { all = false; continue; }
+        if (!m.ffPole) {
+          m.ffGoal = { u: sq.f.u, z: sq.f.z };
+          if (Math.abs(m.u - sq.f.u) < 0.012 && Math.abs(m.z - sq.f.z) < 0.02) { m.ffPole = 'up'; m.ffGoal = null; }
+        }
+        if (m.ffPole !== 'top') all = false;
+      }
+      if (all || sq.t > 20) ffFinish(sq);
+    }
+  }
+  function ffReturn(sq, line) {
+    sq.phase = 'return'; sq.t = 0;
+    for (const m of sq.members) { m.ffSpray = false; if (line && m.ffRole === 'chief') say(m, line, 1.8); }
+  }
+  function ffFinish(sq) {
+    const cul = sq.culprit;
+    const took = cul && !cul.dead && cul.carriedBy && cul.carriedBy.kind === 'firefighter';
+    if (took) { removeClawd(cul, true); S.stats.abducted = (S.stats.abducted || 0) + 1; }
+    for (const m of sq.members) removeClawd(m, true);
+    const q = furnScreen(sq.f); burst(q.x, q.y, 10, ['#E84A5F', '#F2C94C', '#ffffff'], 120, 4, 200, 0.6);
+    SFX.play('siren', 0, 0.6);
+    toast(took ? '🚒 The Clawd Fire Squad hauled the fire-starter away. Fire safety matters!' : '🚒 The Clawd Fire Squad went back up the pole.', 3500);
+    S.ffSquad = null;
+    refreshTarget();
+  }
+  function updateFirefighter(c, dt) {
+    if (c.state === 'air') {
+      c.vh -= G * dt; c.h = Math.max(0, c.h + c.vh * dt); c.u = clamp(c.u + (c.vu || 0) * dt, 0.02, 0.98);
+      c.rot = (c.rot || 0) + (c.spin || 0) * dt;
+      if (c.h <= 0) { c.h = 0; c.vh = 0; c.vu = 0; c.spin = 0; c.rot = 0; c.state = 'ff'; if (c.ffPole) c.ffPole = null; say(c, pick(['I\'m fine!', 'back on duty']), 1); }
+      return;
+    }
+    if (c.state !== 'ff') c.state = 'ff';
+    c.ffRun = false;
+    const sq = S.ffSquad;
+    if (!sq || !sq.members.includes(c)) { c.ffPole = c.ffPole === 'top' ? 'top' : 'up'; }
+    if (c.ffPole === 'down') {
+      c.h = Math.max(0, c.h - 520 * dt); c.rot = 0;
+      if (c.h <= 0) { c.ffPole = null; const p = proj(c); poof(p.x, p.y, p.s * 0.6); sfx('land', c, 0.1); }
+      return;
+    }
+    if (c.ffPole === 'up' || c.ffPole === 'top') {
+      const top = sq ? poleH(sq.f) : 400;
+      c.u = lerp(c.u, sq ? sq.f.u : c.u, Math.min(1, dt * 8));
+      c.h = Math.min(top, c.h + 300 * dt); c.legsT = (c.legsT || 0) + dt; c.ffRun = true;
+      if (c.h >= top) { c.ffPole = 'top'; if (!sq) removeClawd(c, true); }
+      return;
+    }
+    if (c.ffGoal) {
+      const du = c.ffGoal.u - c.u, dz = c.ffGoal.z - c.z, d = Math.hypot(du, dz * 0.6);
+      if (d > 0.01) {
+        const sp = (c.ffRole === 'chief' ? 0.42 : 0.36) * dt;
+        c.u += du / d * Math.min(sp, d); c.z = clamp(c.z + dz / d * Math.min(sp, d) * 0.6, 0, 1);
+        if (Math.abs(du) > 0.004) c.dir = du > 0 ? 1 : -1;
+        c.ffRun = true; c.walkT = (c.walkT || 0) + dt;
+      }
+    }
+    if (c.ffSpray) {
+      const p = proj(c), hs = { x: p.x + c.dir * 7 * p.P, y: p.y - 4 * p.P };
+      for (let i = 0; i < 3; i++) addP({ x: hs.x, y: hs.y, vx: c.dir * rnd(380, 520), vy: rnd(-140, -40), g: 700, size: rnd(3, 6) * p.s, color: pick(['#56CCF2', '#BFEFFF', '#2D9CDB', '#ffffff']), life: rnd(0.35, 0.6) });
+      if (tickEvery(c, 'hose', dt, 0.9, 1.4)) sfx('spray', c, 0.3, 0.5);
+    }
+  }
+  function drawFirePoles(g) {
+    const sq = S.ffSquad;
+    if (!sq || sq.phase === 'alarm' || !S.furn.includes(sq.f)) return;
+    const f = sq.f, q = furnScreen(f), fy = footY(f.z), w = Math.max(2, 1.2 * q.px);
+    g.fillStyle = '#C9D1D9'; g.fillRect(q.x - w / 2, q.y, w, fy - q.y);
+    g.fillStyle = '#ffffff'; g.fillRect(q.x - w / 2, q.y, Math.max(1, w / 3), fy - q.y);
+    g.fillStyle = 'rgba(0,0,0,0.12)'; g.beginPath(); g.ellipse(q.x, fy, 10 * q.px, 3 * q.px, 0, 0, PI * 2); g.fill();
+  }
+  function fireDrill() {
+    let al = alarms()[0];
+    if (!al) al = placeFurn(FURN.list.find(x => x.base.use === 'smoke' && x.style.name === 'Snow White') || FURN.list.find(x => x.base.use === 'smoke'), { u: 0.5, z: 0.45 });
+    const [a, b] = spawn(2, { noRoll: true });
+    a.u = 0.3; a.z = 0.6; b.u = 0.36; b.z = 0.6; a.dir = 1;
+    const torch = I.list.find(x => x.name === 'Flaming Bat') || I.list.find(x => x.mod.fx === 'fire');
+    giveItem(a, torch);
+    setTimeout(() => { if (a.dead || b.dead) return; ACTOR = a; knock(b, 1, 350, 10, 'a swinging ' + a.item.base.name); ACTOR = null; say(a, 'oops', 1); }, 1200);
+  }
+
   function plant(u, z, item) {
     if (!item) return;
     if (S.plants.length > 200) S.plants.shift();
@@ -3002,14 +3185,17 @@
     if (c.love || c.baby) updateLove(c, dt);
     if (c.octo && c.octo.phase === 'retract') { c.octo.rt -= dt; if (c.octo.rt <= 0) c.octo = null; }
     if (c.state === 'held') return;
+    if (c.kind === 'firefighter') { updateFirefighter(c, dt); return; }
     if (c.carriedBy) {
       const k = c.carriedBy;
       if (k.dead) { c.carriedBy = null; c.state = 'air'; }
       else { c.u = k.u; c.z = k.z + 0.001; c.h = k.h + 50 * sizeOf(k) / 1; c.vh = 0; c.state = 'carried'; return; }
     }
 
+    ACTOR = c;
     updatePowers(c, dt);
     if (c.item && c.frozen <= 0 && !c.game && !c.soc && !c.conga && c.sleepT <= 0 && c.state !== 'stacked' && c.state !== 'furn') updateItem(c, dt);
+    ACTOR = null;
     if (c.sleepT > 0) {
       c.sleepT -= dt; if (c.state === 'walk' || c.state === 'use') c.state = 'idle'; c.st = 1;
       if (chance(dt * 1.5)) { const p = proj(c); addP({ kind: 'txt', text: 'z', x: p.x, y: p.y - 4 * p.P, vx: 20, vy: -30, size: rnd(12, 18), color: '#9B51E0', life: 1.4, wave: true }); }
@@ -3718,6 +3904,10 @@
       rect(2, -0.6 + bob, 8, 1.3, '#2a2a2a'); rect(5.5, -1.2 + bob, 1, 0.6, '#2a2a2a');
       rect(2, 3.2 + bob, 8, 0.5, 'rgba(0,0,0,0.28)'); rect(2, 4.6 + bob, 8, 0.5, 'rgba(0,0,0,0.28)');
     }
+    if (o.ff) {
+      rect(2, 3.6 + bob, 8, 0.6, '#F2C94C'); rect(2, 4.8 + bob, 8, 0.3, '#ffffff');
+      rect(1, -0.5 + bob, 10, 0.7, '#B71C1C'); rect(3, -1.9 + bob, 6, 1.5, '#E53935'); rect(5.3, -1.6 + bob, 1.4, 1, '#F2C94C');
+    }
     if (o.dead) {
       for (const e of [3, 8]) { const q = 0.34; rect(e, 1 + bob, q, q, '#1a1a1a'); rect(e + 0.66, 1 + bob, q, q, '#1a1a1a'); rect(e + 0.33, 1.33 + bob, q, q, '#1a1a1a'); rect(e, 1.66 + bob, q, q, '#1a1a1a'); rect(e + 0.66, 1.66 + bob, q, q, '#1a1a1a'); }
     } else if (o.mask || o.robber) {
@@ -3831,7 +4021,7 @@
       g.fillRect(-1 * P, top - P, 2 * P, 3 * P);
     }
 
-    const legFrame = (c.state === 'furn' && c.furn && c.furn.def.legs) ? Math.floor(S.time * 14) % 2 : c.state === 'walk' && c.h < 1 ? Math.floor(c.walkT * 9) % 2 : (c.state === 'held' || c.state === 'carried') ? Math.floor(S.time * 12) % 2 : -1;
+    const legFrame = (c.state === 'ff' && c.ffRun) ? Math.floor(S.time * 14) % 2 : (c.state === 'furn' && c.furn && c.furn.def.legs) ? Math.floor(S.time * 14) % 2 : c.state === 'walk' && c.h < 1 ? Math.floor(c.walkT * 9) % 2 : (c.state === 'held' || c.state === 'carried') ? Math.floor(S.time * 12) % 2 : -1;
     const sp = c.spose;
     const armHand = sp && sp.hand != null ? sp.hand : item && !pose.hide && !pose.worn ? (pose.armUp || 0) : (c.state === 'chute' || c.state === 'held' || c.state === 'carried' ? 1 : c.carrying ? 2 : 0);
     const armOther = sp && sp.other != null ? sp.other : pose.both ? (pose.armUp || 0) : c.state === 'chute' || c.state === 'held' || c.state === 'carried' ? 1 : c.carrying ? 2 : (c.dance > 0 ? (Math.floor(c.t * 4) % 2) : 0);
@@ -3841,7 +4031,7 @@
 
     const bob = (c.bob || 0) + (pose.bob || 0) + (sp && sp.bob || 0);
     const col = bodyColor(c);
-    const spriteOpts = { color: col, legFrame, armUp: armOther, armUpHand: armHand, dir: c.dir, blink: c.blink > 0 || c.sleepT > 0 || !!pose.lie || !!c.nap, mask: c.kind === 'rogue', robber: c.kind === 'robber', dead: c.dying > 0, angry: c.grumpyT > 0, blush: !!(c.love || c.baby), eyeColor, bob };
+    const spriteOpts = { color: col, legFrame, armUp: armOther, armUpHand: armHand, dir: c.dir, blink: c.blink > 0 || c.sleepT > 0 || !!pose.lie || !!c.nap, ff: c.kind === 'firefighter', mask: c.kind === 'rogue', robber: c.kind === 'robber', dead: c.dying > 0, angry: c.grumpyT > 0, blush: !!(c.love || c.baby), eyeColor, bob };
 
     if (c.kind === 'virus' || c.kind === 'ultravirus') {
       const k = Math.min(1, c.virus.age / c.virus.life);
@@ -3982,6 +4172,7 @@
 
   function updateProjs(dt) {
     for (const pr of S.projs) {
+      ACTOR = pr.owner || null;
       pr.life -= dt;
       pr.vy += (pr.g || 0) * dt;
       pr.x += pr.vx * dt; pr.y += pr.vy * dt;
@@ -4114,6 +4305,8 @@
     S.clawds = S.clawds.filter(c => !c.dead);
     for (const c of S.clawds) { if (c.trail.length) { for (const t of c.trail) t.t -= dt; c.trail = c.trail.filter(t => t.t > 0); } }
     updateProjs(dt);
+    ACTOR = null;
+    updateFireSquad(dt);
     updateEscapees(dt);
     updateFloor(dt);
     updateFurn(dt);
@@ -4158,6 +4351,7 @@
     g.lineCap = 'butt'; g.globalAlpha = 1;
     for (const f of S.fx) if (f.layer === 'floor') { g.save(); f.draw(g, f.life / f.max); g.restore(); }
     drawFurnFloor(g);
+    drawFirePoles(g);
     drawTraps(g);
     for (const c of S.clawds) drawShadow(g, c);
 
@@ -4396,6 +4590,7 @@
     $('#stat-couples').textContent = S.stats.couples;
     $('#stat-babies').textContent = S.stats.babies;
     $('#stat-ultra').textContent = S.stats.ultra;
+    $('#stat-abducted').textContent = S.stats.abducted;
     refreshTarget();
   }
   function setMode(m) {
@@ -4412,7 +4607,7 @@
     let clearArmed = 0;
     $('#clear').onclick = () => {
       if (performance.now() - clearArmed > 2000) { clearArmed = performance.now(); $('#clear').textContent = 'Sure?'; setTimeout(() => ($('#clear').textContent = 'Clear room'), 2000); return; }
-      S.clawds.forEach(c => removeClawd(c, true)); S.clawds = []; S.marks = []; S.splats = []; S.plants = []; S.holes = []; S.portals = []; S.cracks = []; S.wallCracks = []; S.selected.clear(); S.floor = []; S.traps = []; S.games = []; S.furn = []; S.projs = []; S.weather = null; S.socials = []; S.tag = null; S.conga = null;
+      S.clawds.forEach(c => removeClawd(c, true)); S.clawds = []; S.ffSquad = null; S.ffWanted = []; S.marks = []; S.splats = []; S.plants = []; S.holes = []; S.portals = []; S.cracks = []; S.wallCracks = []; S.selected.clear(); S.floor = []; S.traps = []; S.games = []; S.furn = []; S.projs = []; S.weather = null; S.socials = []; S.tag = null; S.conga = null;
       $('#clear').textContent = 'Clear room'; clearArmed = 0; SFX.play('remove'); refreshTarget();
     };
     document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button'); if (b && b.id !== 'sound') SFX.play('click', 0.03); }, true);
@@ -4555,6 +4750,7 @@
   if (params.has('virus')) spawn(1, { kind: 'virus' });
   if (params.has('robber')) spawn(1, { kind: 'robber' });
   if (params.has('ultra')) spawn(1, { kind: 'ultravirus' });
+  if (params.has('firedrill')) setTimeout(fireDrill, 600);
   if (params.has('love') || params.has('baby')) {
     const [a, b] = spawn(2, { noRoll: true });
     if (a && b) { a.u = 0.45; b.u = 0.55; a.z = b.z = 0.5; fallInLove(a, b); if (params.has('baby')) { a.loveT = b.loveT = 99; setTimeout(() => haveBaby(a, b), 2500); } }
@@ -4565,5 +4761,5 @@
   requestAnimationFrame(frame);
 
   // little debug / console API
-  window.sandbox = { S, spawn, giveItem, damage, dropItem, fallInLove, haveBaby, placeFurn, furnishRoom, removeFurn, FURN, ultra: () => spawn(1, { kind: 'ultravirus' }), ffwd(sec) { ffwd = true; try { for (let t = 0; t < sec; t += 0.033) frame(last + 33); } finally { ffwd = false; last = performance.now(); } }, items: I, powers: POWERS.map(p => p[0]), byName: n => I.list.find(i => i.name.toLowerCase() === n.toLowerCase()) };
+  window.sandbox = { S, spawn, giveItem, damage, dropItem, fallInLove, haveBaby, placeFurn, furnishRoom, removeFurn, FURN, ultra: () => spawn(1, { kind: 'ultravirus' }), fireDrill, smokeReport, ffwd(sec) { ffwd = true; try { for (let t = 0; t < sec; t += 0.033) frame(last + 33); } finally { ffwd = false; last = performance.now(); } }, items: I, powers: POWERS.map(p => p[0]), byName: n => I.list.find(i => i.name.toLowerCase() === n.toLowerCase()) };
 })();
