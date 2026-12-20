@@ -84,3 +84,4 @@ body.page-shake main { animation: wobble .2s 3; }
   .brand span { display: none; }
 }
 @media (max-width: 900px) { body.panel-open #stage { height: 54vh; flex: none; width: 100%; } main { flex-direction: column; } }
+.hint { font-size: 11px; color: #666; margin: 2px 0 4px; line-height: 1.35; }

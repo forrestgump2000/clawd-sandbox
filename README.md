@@ -8,11 +8,15 @@ You start in a white room with one Clawd. After that, do whatever you want.
 - **Recolor** them — 20 swatches, a custom picker, random, or back to classic.
 - **22 superpowers** — flight, laser eyes, telekinesis, super strength, teleport, anti-gravity, multiply…
 - **Move them** — drag them anywhere. Lift one high and it'll *sometimes* pull a parachute. Fling one down and it'll *sometimes* fire up a jetpack. Arrow keys work too.
-- **6,604 items** — 254 hand-drawn pixel items × 26 variants (Golden, Haunted, Cosmic, Tiny, Giant, Glitched…). Every one has an animation: pencils scribble on the floor, portals teleport, bombs explode, guitars play, fishing rods catch fish, keys open doors that new Clawds walk out of.
+- **11,830 items** — 455 different pixel items × 26 variants (Golden, Haunted, Cosmic, Tiny, Giant, Glitched…), including a whole Sports category. Every one has an animation: pencils scribble, portals teleport, bombs explode, boomerangs come back, banana peels trip people, black holes suck everyone in.
+- **Items drop into the room** — click an item and it falls onto the floor. Whoever grabs it first, has it (select Clawds first to drop one next to each of them). Drag floor items onto a Clawd to hand them over.
+- **Sports** — bat + baseball = a baseball game (strikes, fouls, hits, home runs). Two rackets play tennis, two sticks play hockey, two pairs of gloves box, and a ball holder plays catch.
+- **Accidental damage** — swings, lasers, explosions, stray balls and hard landings all hurt a bit. Each Clawd has 1,000 HP and heals over time, so it takes *a lot* to knock one out.
+- **1 in 100** Clawds is a **robber** — it sneaks up and steals items, and the victim chases it. Hit it or pick it up and the loot spills out.
 - **1 in 500** Clawds is a **rogue** — it bangs on the walls, cracks the screen, and climbs out onto the page. Click it to catch it before it escapes.
 - **1 in 1,000** is a **virus** — it glitches harder and harder, then blows up.
 
-Debug URLs: `?rogue`, `?virus`, `?n=200`.
+Debug URLs: `?rogue`, `?virus`, `?robber`, `?n=200`.
 
 No build step: plain HTML, CSS and JavaScript on a canvas. Run it with any static server:
 
