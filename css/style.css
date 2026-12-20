@@ -85,3 +85,11 @@ body.page-shake main { animation: wobble .2s 3; }
 }
 @media (max-width: 900px) { body.panel-open #stage { height: 54vh; flex: none; width: 100%; } main { flex-direction: column; } }
 .hint { font-size: 11px; color: #666; margin: 2px 0 4px; line-height: 1.35; }
+
+/* Ultravirus Clawd: escapes the canvas and roams the page */
+.ultravirus { position: fixed; left: 0; top: 0; z-index: 9999; image-rendering: pixelated; cursor: crosshair; transform-origin: 50% 100%; filter: drop-shadow(0 0 6px #C6FF00); }
+.ultra-bubble { position: fixed; left: 0; top: 0; z-index: 10000; width: 120px; text-align: center; font: bold 12px/1.2 ui-monospace, monospace; color: #1a1a1a; background: #C6FF00; border: 2px solid #1a1a1a; padding: 3px 4px; pointer-events: none; opacity: 0; transition: opacity .2s; }
+.ultra-hit { outline: 3px solid #C6FF00 !important; outline-offset: 1px; background: #f4ffd0 !important; }
+#sound { flex: none; font-size: 17px; padding: 4px 9px; margin-left: auto; }
+#sound.muted { background: #f1f1f1; }
+#sound + #panel-toggle { margin-left: 0; }

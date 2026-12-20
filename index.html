@@ -16,7 +16,7 @@
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="/thumbnail.png">
-  <link rel="stylesheet" href="/css/style.css?v=8">
+  <link rel="stylesheet" href="/css/style.css?v=9">
 </head>
 <body class="panel-open">
   <header id="topbar">
@@ -32,8 +32,8 @@
       <button data-mode="remove" title="Click Clawds to remove them">Remove</button>
       <button id="remove-sel" title="Remove selected (Delete)">Delete selected</button>
       <button id="clear">Clear room</button>
-      <button id="sound">Sound: on</button>
     </div>
+    <button id="sound" title="Turn sound off" aria-label="Sound on">🔊</button>
     <button id="panel-toggle" title="Show / hide panel">☰</button>
   </header>
 
@@ -48,6 +48,7 @@
       <span title="Clawds that took way too much damage">Fallen <b id="stat-fallen">0</b></span>
       <span title="Clawds that fell in love (rare)">Couples <b id="stat-couples">0</b></span>
       <span title="Little Clawds born (very rare)">Babies <b id="stat-babies">0</b></span>
+      <span title="Ultravirus Clawds seen (1 in 10,000)">Ultra <b id="stat-ultra">0</b></span>
       </div>
       <canvas id="room" aria-label="The white room"></canvas>
       <div id="hint">Drag Clawds to move them · Lift one high and it may pull a parachute · Fling one down and it may fire a jetpack · Arrow keys move the selected Clawds · Shift-click to select several</div>
@@ -106,10 +107,10 @@
   </main>
   <div id="toasts"></div>
 
-  <script src="/js/zzfx.js?v=8"></script>
-  <script src="/js/audio.js?v=8"></script>
-  <script src="/js/items.js?v=8"></script>
-  <script src="/js/furniture.js?v=8"></script>
-  <script src="/js/game.js?v=8"></script>
+  <script src="/js/zzfx.js?v=9"></script>
+  <script src="/js/audio.js?v=9"></script>
+  <script src="/js/items.js?v=9"></script>
+  <script src="/js/furniture.js?v=9"></script>
+  <script src="/js/game.js?v=9"></script>
 </body>
 </html>

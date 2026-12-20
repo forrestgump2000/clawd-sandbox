@@ -27,7 +27,7 @@
   const CLASSIC = '#EF6A4C';
   const MAX_CLAWDS = 2500;
   const G = 1700;
-  const ODDS_ROGUE = 1 / 500, ODDS_VIRUS = 1 / 1000, ODDS_ROBBER = 1 / 100;
+  const ODDS_ROGUE = 1 / 500, ODDS_VIRUS = 1 / 1000, ODDS_ROBBER = 1 / 100, ODDS_ULTRA = 1 / 10000;
   const MAX_HP = 1000;
 
   // ---------- state ----------
@@ -35,7 +35,7 @@
     clawds: [], parts: [], fx: [], marks: [], splats: [], plants: [], holes: [], portals: [], projs: [], cracks: [], wallCracks: [],
     floor: [], traps: [], games: [], weather: null, nextFid: 1, furn: [], nextFurn: 1, socials: [], tag: null, conga: null,
     selected: new Set(), mode: 'move', time: 0, shake: 0, flash: 0, flashColor: '#fff', glitchT: 0, nextId: 1,
-    stats: { spawned: 0, rogue: 0, virus: 0, escaped: 0, exploded: 0, robber: 0, fallen: 0, couples: 0, babies: 0 }, escapees: [],
+    stats: { spawned: 0, rogue: 0, virus: 0, escaped: 0, exploded: 0, robber: 0, fallen: 0, couples: 0, babies: 0, ultra: 0 }, escapees: [],
   };
 
   // ---------- room geometry ----------
@@ -123,7 +123,7 @@
       let kind = opts.kind;
       if (!kind && !opts.noRoll) {
         const r = Math.random();
-        kind = r < ODDS_VIRUS ? 'virus' : r < ODDS_VIRUS + ODDS_ROGUE ? 'rogue' : r < ODDS_VIRUS + ODDS_ROGUE + ODDS_ROBBER ? 'robber' : 'normal';
+        kind = Math.random() < ODDS_ULTRA ? 'ultravirus' : r < ODDS_VIRUS ? 'virus' : r < ODDS_VIRUS + ODDS_ROGUE ? 'rogue' : r < ODDS_VIRUS + ODDS_ROGUE + ODDS_ROBBER ? 'robber' : 'normal';
       }
       c.kind = kind || 'normal';
       if (opts.color) c.color = opts.color;
@@ -145,6 +145,13 @@
         S.stats.virus++;
         toast('☣️ A VIRUS CLAWD has spawned (1 in 1,000). Stand back.');
         SFX.play('glitch');
+      } else if (c.kind === 'ultravirus') {
+        c.virus = { life: 3.5, age: 0 };
+        c.color = '#C6FF00';
+        S.stats.ultra++;
+        toast('☢️ AN ULTRAVIRUS CLAWD (1 in 10,000)! It is trying to get out of the screen...', 4000);
+        SFX.play('alarm'); SFX.play('glitch', 0);
+        say(c, 'ERR0R', 1.5);
       }
       S.clawds.push(c);
       S.stats.spawned++;
@@ -2787,6 +2794,135 @@
   }
 
 
+  // =====================================================================
+  // Ultravirus Clawd (1 in 10,000): breaks out of the screen and clicks your buttons
+  // =====================================================================
+  const ULTRA_LINES = ['ooh, buttons', 'click click click', 'what does THIS do', 'mine now', 'h4ck3d', 'I live out here now', 'ERR0R: too many buttons', 'wheee'];
+  function updateUltra(c, dt) {
+    c.virus.age += dt;
+    if (chance(dt * 3)) S.glitchT = Math.max(S.glitchT, 0.08);
+    if (chance(dt * 1.2) && !c.speech) say(c, pick(['L3T M3 OUT', 'ERR0R', '01001000 01001001', 'the screen... I can see past it', 'I WANT THE BUTTONS']), 1);
+    if (c.virus.age >= c.virus.life && !S.ultraAgent) ultraBreakout(c);
+  }
+  function ultraBreakout(c) {
+    const p = proj(c), r = cv.getBoundingClientRect();
+    S.cracks.push(makeCrack(p.x, p.y - 5 * p.P, 140 * p.s, 9));
+    S.cracks.push(makeCrack(p.x + rnd(-20, 20), p.y - 5 * p.P, 90 * p.s, 6));
+    S.shake = Math.max(S.shake, 10); S.glitchT = 0.6;
+    SFX.play('glass'); SFX.play('glitch', 0); SFX.play('boom', 0.05, 0.6);
+    toast('☢️ THE ULTRAVIRUS BROKE OUT OF THE SCREEN! Click it to catch it!', 4500);
+    removeClawd(c, true);
+    startUltraAgent(r.left + p.x, r.top + p.y, p.P);
+  }
+  function startUltraAgent(x, y, P0) {
+    const PX = 6;
+    const el = document.createElement('canvas');
+    el.width = 13 * PX; el.height = 10 * PX;
+    el.className = 'ultravirus';
+    el.title = 'Ultravirus Clawd! Click to catch it.';
+    const bubble = document.createElement('div');
+    bubble.className = 'ultra-bubble';
+    document.body.appendChild(el); document.body.appendChild(bubble);
+    const g = el.getContext('2d');
+    const A = { el, bubble, g, x, y, s: P0 / PX, phase: 'emerge', t: 0, clicks: 0, maxClicks: Math.floor(rnd(14, 22)), target: null, plan: [], press: 0, dir: 1, sayT: 0, last: performance.now() };
+    S.ultraAgent = A;
+    el.addEventListener('pointerdown', ev => { ev.stopPropagation(); ev.preventDefault(); if (A.phase !== 'caught' && A.phase !== 'gone') ultraCatch(A); });
+    requestAnimationFrame(now => ultraLoop(A, now));
+  }
+  function ultraSay(A, t) { A.bubble.textContent = t; A.sayT = 1.6; }
+  function ultraPlan() {
+    const cat = pick(['items', 'powers', 'furniture', 'colors']);
+    const sel = { items: '#items .item', powers: '#powers .power', furniture: '#furn-grid .item', colors: '#swatches .swatch' }[cat];
+    const tab = document.querySelector(`.tab[data-tab="${cat}"]`);
+    return [{ el: tab, tab: true }, { sel }];
+  }
+  function ultraLoop(A, now) {
+    if (A.phase === 'gone') return;
+    const dt = Math.min(0.05, (now - A.last) / 1000); A.last = now; A.t += dt;
+    let tx = A.x, ty = A.y;
+    if (A.phase === 'emerge') {
+      A.s = lerp(A.s, 1.4, Math.min(1, dt * 3));
+      A.y -= 40 * dt;
+      if (A.t > 1.1) { A.phase = 'act'; A.t = 0; ultraSay(A, 'I AM FREE'); document.body.classList.add('panel-open'); }
+    } else if (A.phase === 'act') {
+      if (!A.target) {
+        if (!A.plan.length) A.plan = ultraPlan();
+        const step = A.plan.shift();
+        let el = step.el;
+        if (!el && step.sel) { const all = [...document.querySelectorAll(step.sel)]; el = all.length ? pick(all.slice(0, 60)) : null; }
+        if (el) { try { el.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ } A.target = el; A.press = 0; }
+      }
+      if (A.target) {
+        const r = A.target.getBoundingClientRect();
+        tx = r.left + r.width / 2; ty = r.top + r.height / 2 + 10;
+        const dx = tx - A.x, dy = ty - A.y, d = Math.hypot(dx, dy);
+        if (d > 10) {
+          const sp = 950 * dt;
+          A.x += dx / d * Math.min(sp, d) + Math.sin(A.t * 20) * 2; A.y += dy / d * Math.min(sp, d) + Math.cos(A.t * 17) * 2;
+          if (Math.abs(dx) > 2) A.dir = dx > 0 ? 1 : -1;
+        } else {
+          A.press += dt;
+          if (A.press > 0.18) {
+            const b = A.target; A.target = null;
+            b.classList.add('ultra-hit'); setTimeout(() => b.classList.remove('ultra-hit'), 350);
+            b.click();
+            SFX.play('glitch', 0.05, 0.5);
+            if (!b.classList.contains('tab')) { A.clicks++; if (chance(0.45)) ultraSay(A, pick(ULTRA_LINES)); }
+            if (A.clicks >= A.maxClicks) { A.phase = 'return'; A.t = 0; ultraSay(A, pick(['bye bye', 'OK I am done', 'back to the void'])); }
+          }
+        }
+      }
+    } else if (A.phase === 'return') {
+      const r = cv.getBoundingClientRect();
+      tx = r.left + r.width / 2; ty = r.top + r.height * 0.6;
+      A.x = lerp(A.x, tx, Math.min(1, dt * 3)); A.y = lerp(A.y, ty, Math.min(1, dt * 3));
+      A.s = lerp(A.s, 0.6, Math.min(1, dt * 2));
+      if (Math.hypot(tx - A.x, ty - A.y) < 12 || A.t > 3) {
+        const x = A.x - r.left, y = A.y - r.top;
+        burst(x, y, 40, ['#C6FF00', '#ff00ff', '#00e5ff', '#ffffff', '#1a1a1a'], 360, 7, 300, 1);
+        ring(x, y, 160, '#C6FF00', 0.6, 6);
+        S.shake = Math.max(S.shake, 9); S.glitchT = 0.5; SFX.play('boom'); SFX.play('glitch', 0);
+        toast(`💥 The Ultravirus glitched back into the room and blew up. It clicked ${A.clicks} things.`, 4000);
+        ultraEnd(A); return;
+      }
+    } else if (A.phase === 'caught') {
+      A.s *= Math.pow(0.02, dt); A.y -= 60 * dt;
+      if (A.t > 0.6) { ultraEnd(A); return; }
+    }
+    if (A.press > 0 && A.target) A.s = 1.4 * (1 - 0.15 * Math.sin(A.press / 0.18 * PI));
+    ultraDraw(A);
+    A.sayT -= dt; A.bubble.style.opacity = A.sayT > 0 ? '1' : '0';
+    requestAnimationFrame(t => ultraLoop(A, t));
+  }
+  function ultraDraw(A) {
+    const { el, g } = A, PX = 6;
+    g.clearRect(0, 0, el.width, el.height);
+    const legFrame = A.target ? Math.floor(A.t * 12) % 2 : -1;
+    const o = { color: '#C6FF00', legFrame, dir: A.dir, eyeColor: chance(0.5) ? '#ff2d2d' : '#1a1a1a', armUp: A.press > 0 ? 1 : 0 };
+    const j = PX * 0.6;
+    g.globalAlpha = 0.6;
+    drawSprite(g, 6.5 * PX - j * rnd(0.5, 1.5), 9 * PX, PX, Object.assign({}, o, { color: '#ff00ff', eyeColor: '#ff00ff' }));
+    drawSprite(g, 6.5 * PX + j * rnd(0.5, 1.5), 9 * PX, PX, Object.assign({}, o, { color: '#00e5ff', eyeColor: '#00e5ff' }));
+    g.globalAlpha = 1;
+    drawSprite(g, 6.5 * PX + rnd(-1, 1), 9 * PX, PX, o);
+    for (let i = 0; i < 3; i++) if (chance(0.4)) { g.fillStyle = pick(['#ffffff', '#C6FF00', '#1a1a1a']); g.fillRect(rnd(el.width), rnd(el.height), rnd(6, 30), rnd(2, 5)); }
+    const jx = chance(0.1) ? rnd(-8, 8) : 0;
+    el.style.transform = `translate(${A.x - el.width / 2 + jx}px, ${A.y - el.height + 8}px) scale(${A.s})`;
+    A.bubble.style.transform = `translate(${A.x - 60}px, ${A.y - el.height * A.s - 34}px)`;
+  }
+  function ultraCatch(A) {
+    A.phase = 'caught'; A.t = 0; A.target = null;
+    ultraSay(A, pick(['NOOO', 'caught!?', 'how did you...']));
+    SFX.play('magic'); SFX.play('ko', 0.05, 0.5);
+    S.stats.ultraCaught = (S.stats.ultraCaught || 0) + 1;
+    toast(`🎯 You caught the Ultravirus after ${A.clicks} click${A.clicks === 1 ? '' : 's'}!`, 3500);
+  }
+  function ultraEnd(A) {
+    A.phase = 'gone';
+    A.el.remove(); A.bubble.remove();
+    if (S.ultraAgent === A) S.ultraAgent = null;
+  }
+
   function plant(u, z, item) {
     if (!item) return;
     if (S.plants.length > 200) S.plants.shift();
@@ -2855,6 +2991,7 @@
     if (S.time % 0.1 < dt) { c.hist.push({ u: c.u, z: c.z, h: c.h }); if (c.hist.length > 25) c.hist.shift(); }
 
     if (c.kind === 'virus') { updateVirus(c, dt); if (c.dead) return; }
+    if (c.kind === 'ultravirus') { updateUltra(c, dt); if (c.dead) return; }
     if (c.kind === 'rogue') updateRogue(c, dt);
     if (c.kind === 'robber') updateRobber(c, dt);
 
@@ -3700,14 +3837,14 @@
     const armOther = sp && sp.other != null ? sp.other : pose.both ? (pose.armUp || 0) : c.state === 'chute' || c.state === 'held' || c.state === 'carried' ? 1 : c.carrying ? 2 : (c.dance > 0 ? (Math.floor(c.t * 4) % 2) : 0);
     let eyeColor = '#1a1a1a';
     if (c.powers.has('laser')) eyeColor = '#ff2d2d';
-    if (c.kind === 'virus') eyeColor = chance(0.5) ? '#ff2d2d' : '#1a1a1a';
+    if (c.kind === 'virus' || c.kind === 'ultravirus') eyeColor = chance(0.5) ? '#ff2d2d' : '#1a1a1a';
 
     const bob = (c.bob || 0) + (pose.bob || 0) + (sp && sp.bob || 0);
     const col = bodyColor(c);
     const spriteOpts = { color: col, legFrame, armUp: armOther, armUpHand: armHand, dir: c.dir, blink: c.blink > 0 || c.sleepT > 0 || !!pose.lie || !!c.nap, mask: c.kind === 'rogue', robber: c.kind === 'robber', dead: c.dying > 0, angry: c.grumpyT > 0, blush: !!(c.love || c.baby), eyeColor, bob };
 
-    if (c.kind === 'virus') {
-      const k = c.virus.age / c.virus.life;
+    if (c.kind === 'virus' || c.kind === 'ultravirus') {
+      const k = Math.min(1, c.virus.age / c.virus.life);
       const j = (1 + k * 4) * P * 0.3;
       g.globalAlpha = alpha * 0.7;
       drawSprite(g, -j * rnd(0.5, 1.5), 0, P, Object.assign({}, spriteOpts, { color: '#ff00ff', eyeColor: '#ff00ff' }));
@@ -4258,6 +4395,7 @@
     $('#stat-fallen').textContent = S.stats.fallen;
     $('#stat-couples').textContent = S.stats.couples;
     $('#stat-babies').textContent = S.stats.babies;
+    $('#stat-ultra').textContent = S.stats.ultra;
     refreshTarget();
   }
   function setMode(m) {
@@ -4278,7 +4416,10 @@
       $('#clear').textContent = 'Clear room'; clearArmed = 0; SFX.play('remove'); refreshTarget();
     };
     document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button'); if (b && b.id !== 'sound') SFX.play('click', 0.03); }, true);
-    $('#sound').onclick = () => { const on = SFX.toggle(); $('#sound').textContent = on ? 'Sound: on' : 'Sound: off'; };
+    const soundUI = on => { const b = $('#sound'); b.textContent = on ? '🔊' : '🔇'; b.title = on ? 'Turn sound off' : 'Turn sound on'; b.setAttribute('aria-label', on ? 'Sound on' : 'Sound off'); b.classList.toggle('muted', !on); };
+    $('#sound').onclick = () => { const on = SFX.toggle(); soundUI(on); try { localStorage.setItem('clawd-sound', on ? 'on' : 'off'); } catch (e) { /* private mode */ } };
+    try { if (localStorage.getItem('clawd-sound') === 'off' && SFX.enabled) SFX.toggle(); } catch (e) { /* ignore */ }
+    soundUI(SFX.enabled);
     document.querySelectorAll('[data-mode]').forEach(b => (b.onclick = () => setMode(S.mode === b.dataset.mode ? 'move' : b.dataset.mode)));
     $('#select-all').onclick = () => { S.clawds.forEach(c => S.selected.add(c)); refreshTarget(); };
     $('#select-none').onclick = () => { S.selected.clear(); refreshTarget(); };
@@ -4413,6 +4554,7 @@
   if (params.has('rogue')) spawn(1, { kind: 'rogue' });
   if (params.has('virus')) spawn(1, { kind: 'virus' });
   if (params.has('robber')) spawn(1, { kind: 'robber' });
+  if (params.has('ultra')) spawn(1, { kind: 'ultravirus' });
   if (params.has('love') || params.has('baby')) {
     const [a, b] = spawn(2, { noRoll: true });
     if (a && b) { a.u = 0.45; b.u = 0.55; a.z = b.z = 0.5; fallInLove(a, b); if (params.has('baby')) { a.loveT = b.loveT = 99; setTimeout(() => haveBaby(a, b), 2500); } }
@@ -4423,5 +4565,5 @@
   requestAnimationFrame(frame);
 
   // little debug / console API
-  window.sandbox = { S, spawn, giveItem, damage, dropItem, fallInLove, haveBaby, placeFurn, furnishRoom, removeFurn, FURN, ffwd(sec) { ffwd = true; try { for (let t = 0; t < sec; t += 0.033) frame(last + 33); } finally { ffwd = false; last = performance.now(); } }, items: I, powers: POWERS.map(p => p[0]), byName: n => I.list.find(i => i.name.toLowerCase() === n.toLowerCase()) };
+  window.sandbox = { S, spawn, giveItem, damage, dropItem, fallInLove, haveBaby, placeFurn, furnishRoom, removeFurn, FURN, ultra: () => spawn(1, { kind: 'ultravirus' }), ffwd(sec) { ffwd = true; try { for (let t = 0; t < sec; t += 0.033) frame(last + 33); } finally { ffwd = false; last = performance.now(); } }, items: I, powers: POWERS.map(p => p[0]), byName: n => I.list.find(i => i.name.toLowerCase() === n.toLowerCase()) };
 })();
